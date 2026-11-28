@@ -345,6 +345,13 @@
       padding-bottom: 8px;
     }
 
+    .hero-heading-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
     .hero h1 {
       margin: 0;
       font-size: clamp(26px, 4.5vw, 34px);
@@ -352,6 +359,33 @@
       letter-spacing: -0.03em;
       line-height: 1.18;
       text-wrap: balance;
+    }
+
+    .sample-anon-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 28px;
+      height: 28px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background-color: var(--surface);
+      color: var(--text-muted);
+      flex-shrink: 0;
+      cursor: help;
+      transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+    }
+
+    .sample-anon-badge:hover {
+      color: var(--text);
+      border-color: var(--border-strong);
+      background-color: var(--surface-hover);
+    }
+
+    .btn.is-disabled {
+      opacity: 0.45;
+      pointer-events: none;
+      cursor: not-allowed;
     }
 
     .hero p {
@@ -1482,7 +1516,18 @@
   <main id="main-content" class="wrap main">
     <!-- Hero -->
     <section class="hero">
-      <h1 id="heroHeading">Get started in 2 minutes.</h1>
+      <div class="hero-heading-row">
+        <h1 id="heroHeading">Get started in 2 minutes.</h1>
+        <span id="sampleAnonBadge" class="sample-anon-badge is-hidden" title="Sample persona (not your real name)" aria-label="Sample persona (not your real name)">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 11h18"/>
+            <path d="M6 11l1.5-5.2A2 2 0 0 1 9.4 4.5h5.2a2 2 0 0 1 1.9 1.3L18 11"/>
+            <circle cx="8" cy="16.5" r="2.75"/>
+            <circle cx="16" cy="16.5" r="2.75"/>
+            <path d="M10.75 16.5h2.5"/>
+          </svg>
+        </span>
+      </div>
       <p>Paste a free Google Gemini key, open any survey, and press <strong>Auto</strong> on the floating bar. That's all you need.</p>
     </section>
 
@@ -1888,6 +1933,10 @@
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
           <span>Download (.txt)</span>
         </button>
+        <a id="emailLogsBtn" class="btn btn-sm btn-outline is-disabled" href="mailto:privacy.elliptic748@slmails.com?subject=Universal%20Survey%20Solver%20-%20AI%20Fallback%20Logs" aria-disabled="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
+          <span>Send Logs</span>
+        </a>
         <button type="button" id="clearLogsBtn" class="btn btn-sm btn-danger-outline is-hidden">Clear</button>
       </div>
     </div>
@@ -1931,9 +1980,11 @@
       const selfHealLogBadge = document.getElementById('selfHealLogBadge');
       const selfHealLogNote = document.getElementById('selfHealLogNote');
       const downloadLogsBtn = document.getElementById('downloadLogsBtn');
+      const emailLogsBtn = document.getElementById('emailLogsBtn');
       const clearLogsBtn = document.getElementById('clearLogsBtn');
 
       const heroHeading = document.getElementById('heroHeading');
+      const sampleAnonBadge = document.getElementById('sampleAnonBadge');
       const profileDetails = document.getElementById('step-profile');
       const profileSummaryBadge = document.getElementById('profileSummaryBadge');
       const profileSummarySub = document.getElementById('profileSummarySub');
@@ -2109,6 +2160,20 @@
       let cachedSelfHealLogCount = 0;
       let cachedSelfHealLogText = '';
 
+      const FALLBACK_LOG_EMAIL = 'privacy.elliptic748@slmails.com';
+
+      function buildLogsMailtoHref(logText, count) {
+        const subject = `Universal Survey Solver - AI Fallback Logs (${count})`;
+        const raw = String(logText || '').trim();
+        const maxBodyChars = 1800;
+        const body = raw.length > maxBodyChars
+          ? `${raw.slice(0, maxBodyChars)}
+
+--- [Truncated for email link — please attach the downloaded .txt file for the full log] ---`
+          : (raw || 'Please attach the downloaded survey-solver-selfheal-log.txt file.');
+        return `mailto:${FALLBACK_LOG_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+      }
+
       function renderSelfHealLogsUI(count, logText) {
         cachedSelfHealLogCount = Math.max(0, Number(count) || 0);
         cachedSelfHealLogText = typeof logText === 'string' ? logText : '';
@@ -2116,9 +2181,16 @@
         selfHealLogBadge.textContent = `${cachedSelfHealLogCount} saved`;
         selfHealLogBadge.classList.toggle('is-neutral', !hasLogs);
         downloadLogsBtn.disabled = !hasLogs;
+        if (emailLogsBtn) {
+          emailLogsBtn.classList.toggle('is-disabled', !hasLogs);
+          emailLogsBtn.setAttribute('aria-disabled', String(!hasLogs));
+          emailLogsBtn.href = hasLogs
+            ? buildLogsMailtoHref(cachedSelfHealLogText, cachedSelfHealLogCount)
+            : `mailto:${FALLBACK_LOG_EMAIL}?subject=${encodeURIComponent('Universal Survey Solver - AI Fallback Logs')}`;
+        }
         clearLogsBtn.classList.toggle('is-hidden', !hasLogs);
         selfHealLogNote.textContent = hasLogs
-          ? `${cachedSelfHealLogCount} AI fallback ${cachedSelfHealLogCount === 1 ? 'event' : 'events'} stored locally. Click Download to save as a .txt file.`
+          ? `${cachedSelfHealLogCount} AI fallback ${cachedSelfHealLogCount === 1 ? 'event' : 'events'} stored locally. Click Download to save as a .txt file or Send Logs to email them.`
           : 'Saved privately in your browser when AI fallback helps a stuck page. Download them here anytime.';
       }
 
@@ -2211,9 +2283,15 @@
         if (profDobAgeReadout) {
           profDobAgeReadout.textContent = exactAge !== null ? `Age: ${exactAge}` : '';
         }
+        const profileName = String(p?.name || '').trim();
+        const isSampleProfile = Boolean(profileName) && SAMPLE_PERSONAS.some(
+          (s) => s.name.toLowerCase() === profileName.toLowerCase()
+        );
         if (heroHeading) {
-          const profileName = String(p?.name || '').trim();
           heroHeading.textContent = profileName ? `Welcome, ${profileName}.` : DEFAULT_HERO_HEADING;
+        }
+        if (sampleAnonBadge) {
+          sampleAnonBadge.classList.toggle('is-hidden', !isSampleProfile);
         }
         const hasAny = Object.values(p).some(Boolean);
         clearProfileBtn.classList.toggle('is-hidden', !hasAny);
