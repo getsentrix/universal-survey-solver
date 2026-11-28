@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.48
+// @version      1.1.49
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -44,7 +44,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.48';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.49';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -2714,8 +2714,8 @@
             '#btn_continue, #NextButton, #cm-NextButton, #movenextbtn, #movesubmitbtn, #sg_NextButton, #sg_SubmitButton, input[name="sGizmoNextButton"], input[name="sGizmoSubmitButton"], .sg-next-button, .sg-submit-button, .cf-navigation-next, .cf-navigation__button, .cm-navigation-next-button, #submitQuestion, #next, .NextButton, [data-test-id="ps-qualification-next-button"] button, [data-test-id="ps-start-survey-btn"] button, [data-test-id="ps-common-actions-button"], [data-testid="confirm-selection"], [data-testid="submit-text"], [data-testid*="confirm" i][tabindex="0"], [data-testid*="next" i][tabindex="0"], [data-testid*="continue" i][tabindex="0"], [data-testid*="submit" i][tabindex="0"], input[type="submit"], button[type="submit"], input[type="button"], input[type="image"], button, a[role="button"], [role="button"], a.btn, a.button, a[class*="button" i], a[id*="submit" i], a[id*="next" i], a[id*="continue" i], a[class*="next" i], a[class*="continue" i]'
         );
 
-        const knownForwardIds = /^(next\d*|continue|submit|btn_continue|NextButton|cm-NextButton|movenextbtn|movesubmitbtn|sg_NextButton|sg_SubmitButton|sGizmoNextButton|sGizmoSubmitButton|submitQuestion|submitButton|submitBtn|submit_btn|btnSubmit|next_button|forwardbutton|btnNext|nextBtn|next-button|continue-button|submit-button|continue_btn|next_btn|ps-qualification-next-button|ps-start-survey-btn|ps-common-actions-button|confirm-selection|submit-text)$/i;
-        const nextWordRx = /^(next|continue|submit|proceed|forward|participate|take\s*(?:the\s*)?survey|go\s*to\s*(?:the\s*)?survey|launch\s*(?:the\s*)?survey|enter\s*(?:the\s*)?survey|next\s*page|next\s*question|save\s*(?:&|and)\s*continue|start|start\s*(?:the\s*)?survey|begin|get\s*started|let'?s\s*go|agree\s*(?:&|and)\s*continue|accept\s*(?:&|and)\s*continue|i\s*agree|i\s*accept|finish|complete|done|confirm|confirm\s*(?:my\s*)?selections?|send)$/i;
+        const knownForwardIds = /^(next\d*|continue|submit|submitOk|btn_continue|btnAccept|acceptBtn|NextButton|cm-NextButton|movenextbtn|movesubmitbtn|sg_NextButton|sg_SubmitButton|sGizmoNextButton|sGizmoSubmitButton|submitQuestion|submitButton|submitBtn|submit_btn|btnSubmit|next_button|forwardbutton|btnNext|nextBtn|next-button|continue-button|submit-button|continue_btn|next_btn|ps-qualification-next-button|ps-start-survey-btn|ps-common-actions-button|confirm-selection|submit-text)$/i;
+        const nextWordRx = /^(next|continue|submit|proceed|forward|participate|take\s*(?:the\s*)?survey|go\s*to\s*(?:the\s*)?survey|launch\s*(?:the\s*)?survey|enter\s*(?:the\s*)?survey|next\s*page|next\s*question|save\s*(?:&|and)\s*continue|start|start\s*(?:the\s*)?survey|begin|get\s*started|let'?s\s*go|accept|agree|agree\s*(?:&|and)\s*continue|accept\s*(?:&|and)\s*continue|i\s*agree|i\s*accept|finish|complete|done|confirm|confirm\s*(?:my\s*)?selections?|send)$/i;
         const forwardArrowOnlyRx = /^(?:[>>»›→➜➔▶▸►➡❯❱⇒⇨⟶⟹]+|->+)$/;
         const backArrowOnlyRx = /^(?:[<<«‹←◀◂◄⬅❮❰⇐⇦↩↶⟵⟸]+|<-+)$/;
         const rejectTextRx = /\b(back|goback|go\s*back|step\s*back|previous|prev|return|prior|earlier|undo|cancel|exit|logout|log\s*out|close|disagree|decline|no\s*thanks|skip\s*survey|skip\s*question|can'?t\s*answer|quit|reset|clear|privacy|terms|cookie|help|support|contact\s*(?:form\s*)?owner|edit\s*(?:this\s*)?form|arrow_back(?:_ios(?:_new)?)?|navigate_before|chevron_left|keyboard_arrow_left|arrow_left|west)\b/i;
@@ -3064,6 +3064,9 @@
         if (b.type === 'matrix_grid') {
             if (!b.rows.every(r => r.choices.some(c => (c.input && c.input.checked) || isChoiceMarkedSelected(c, r.rowHeader || b.prompt)))) return false;
             return !(getFieldValidationErrorText(b.element) && (validationRetryCounts.get(b.element) || 0) < 1);
+        }
+        if (b.type === 'single_checkbox') {
+            return Boolean(b.element?.checked);
         }
         if (b.type === 'choices') {
             if (!b.choices.some(c => (c.input && c.input.checked) || isChoiceMarkedSelected(c, b.prompt))) return false;
@@ -3961,6 +3964,37 @@
             }
         }
 
+        // D1a. Standalone Consent / Confirmation Checkboxes (e.g. Material+ / LRW Sentry #confirmationCheckbox)
+        const standaloneCheckboxes = checkboxes.filter(cb =>
+            !handledInputs.has(cb) &&
+            !cb.disabled &&
+            !cb.closest('header, nav, footer, [role="banner"], [role="navigation"], [role="contentinfo"], ps-captcha, .bot-screener') &&
+            !isInsideMediaPlayerChrome(cb)
+        );
+        if (standaloneCheckboxes.length > 0) {
+            const hasDisabledForward = !findNextOrSubmitButton(roots) && Boolean(findNextOrSubmitButton(roots, true));
+            const consentPosRx = /\b(understand|agree|accept|consent|confirm|confirmation|acknowledge|confidential|privacy|terms|conditions|participate|proceed|have\s+read|legal|policy|eligible|certify|18\s*(?:years|\+|or\s+older)|adult)\b/i;
+            const consentNegRx = /\b(do\s+not|don'?t|decline|disagree|opt[- ]?out|unsubscribe|prefer\s+not|no\s+thanks|not\s+interested|not\s+a\s+robot|no\s+display)\b/i;
+            for (const cb of standaloneCheckboxes) {
+                const attrSig = `${cb.id || ''} ${cb.name || ''} ${typeof cb.className === 'string' ? cb.className : ''}`;
+                if (/(?:chkNoDisplayNumber|honeypot|bot[-_]?trap)/i.test(attrSig)) continue;
+                const label = findLabelForInput(cb);
+                const labelText = cleanOptionText(getLabelForInput(cb, label) || cb.parentElement?.innerText || '');
+                if (consentNegRx.test(labelText)) continue;
+                const isConsent = consentPosRx.test(labelText) || consentPosRx.test(attrSig) || cb.required || cb.getAttribute('aria-required') === 'true' || (standaloneCheckboxes.length === 1 && hasDisabledForward);
+                if (!isConsent) continue;
+                handledInputs.add(cb);
+                blocks.push({
+                    type: 'single_checkbox',
+                    element: cb,
+                    target: label || cb,
+                    label,
+                    isAnswered: Boolean(cb.checked),
+                    prompt: labelText || 'Confirm agreement'
+                });
+            }
+        }
+
         // D1b. Decipher ATM1D Button Widgets (.sq-atm1d-widget, including single-button agreements)
         const atm1dWidgets = queryAllInRoots(roots, '.sq-atm1d-widget')
             .filter(w => isElementVisible(w) && !isHudElement(w));
@@ -4765,6 +4799,12 @@ RULES:
             await solveTextList(block, fullPrompt);
         } else if (block.type === 'open_list') {
             await solveOpenList(block, fullPrompt);
+        } else if (block.type === 'single_checkbox') {
+            if (!block.element.checked) {
+                await triggerNativeClick(block.target, block.element, block.label, true);
+                recordSessionAnswer(block.prompt || 'Confirmation', 'Checked');
+                updateHUD('Confirmed agreement', 'active', 2200);
+            }
         } else if (block.type === 'choices') {
             const trapIdx = detectTrapDirective(fullPrompt, block.choices);
             if (trapIdx !== -1) {
