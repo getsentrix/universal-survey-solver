@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.41
+// @version      1.1.42
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -44,7 +44,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.27';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.42';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -3181,13 +3181,62 @@
         return false;
     }
 
+    function parseCssRgba(str) {
+        const m = String(str || '').match(/rgba?\(\s*([\d.]+)\s*[,\s]\s*([\d.]+)\s*[,\s]\s*([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)/i);
+        if (!m) return null;
+        return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]), a: m[4] !== undefined ? Number(m[4]) : 1 };
+    }
+
+    function isPromptInjectionText(txt) {
+        if (!txt) return false;
+        return /\b(?:ignore|disregard|forget)\s+(?:all\s+)?(?:the\s+)?(?:above|previous|prior|preceding)\s+(?:question|prompt|instructions?|directions?)\b/i.test(txt) ||
+            /忽略(?:上面|以上|之前|前面)的(?:问题|指令|提示)/.test(txt) ||
+            /\b(?:if\s+you\s+are\s+(?:an?\s+)?(?:ai|llm|bot|language\s+model)|as\s+an?\s+ai\s+model)\b[\s\S]{0,80}\b(?:write|type|enter|respond|answer|output)\b/i.test(txt);
+    }
+
+    function isHiddenOrPromptInjectionElement(el) {
+        if (!el) return true;
+        if (el.closest('.visually-hidden, .sr-only, .screen-reader-text, [class*="white-on-white" i], [class*="hidden-prompt" i], [class*="invisible-prompt" i], [class*="honeypot" i], [class*="bot-trap" i], [aria-hidden="true"]')) {
+            return true;
+        }
+        try {
+            const st = window.getComputedStyle(el);
+            const r = el.getBoundingClientRect();
+            if (parseFloat(st.opacity) < 0.08 || parseFloat(st.fontSize) <= 2) return true;
+            if (r.width <= 2 || r.height <= 2 || r.right <= -999 || r.left >= window.innerWidth + 999) return true;
+            if (st.clip === 'rect(0px, 0px, 0px, 0px)' || st.clip === 'rect(1px, 1px, 1px, 1px)' || /inset\(\s*(?:50|100)%/i.test(st.clipPath || '')) return true;
+            if (Math.abs(parseFloat(st.textIndent) || 0) >= 999) return true;
+
+            // Detect camouflaged text (white-on-white, black-on-black, transparent text)
+            const fg = parseCssRgba(st.color);
+            if (fg) {
+                if (fg.a <= 0.08) return true;
+                let bg = null;
+                let cur = el;
+                while (cur && cur.nodeType === 1) {
+                    const parsedBg = parseCssRgba(window.getComputedStyle(cur).backgroundColor);
+                    if (parsedBg && parsedBg.a > 0.1) {
+                        bg = parsedBg;
+                        break;
+                    }
+                    cur = cur.parentElement;
+                }
+                if (!bg) bg = { r: 255, g: 255, b: 255, a: 1 };
+                if (Math.abs(fg.r - bg.r) <= 18 && Math.abs(fg.g - bg.g) <= 18 && Math.abs(fg.b - bg.b) <= 18) {
+                    return true;
+                }
+            }
+        } catch (e) {}
+        return isPromptInjectionText((el.innerText || '').replace(/\s+/g, ' ').trim());
+    }
+
     function extractSharedTopConcept(firstQuestionEl = null) {
         if (!firstQuestionEl) return '';
         const firstRect = firstQuestionEl.getBoundingClientRect();
 
         const candidates = Array.from(document.querySelectorAll('h1, h2, h3, h4, p, div, section, fieldset'))
             .filter(el => {
-                if (!isElementVisible(el) || isHudElement(el) || el.closest('header, nav, footer, [role="banner"], [role="navigation"]')) return false;
+                if (!isElementVisible(el) || isHudElement(el) || isHiddenOrPromptInjectionElement(el) || el.closest('header, nav, footer, [role="banner"], [role="navigation"]')) return false;
                 if (el.contains(firstQuestionEl) || firstQuestionEl.contains(el)) return false;
                 if (el.children.length > 4) return false;
                 const r = el.getBoundingClientRect();
@@ -3197,7 +3246,7 @@
         const lines = [];
         for (const el of candidates) {
             const txt = (el.innerText || '').replace(/\s+/g, ' ').trim();
-            if (txt.length > 80 && txt.length < 1200) {
+            if (txt.length > 80 && txt.length < 1200 && !isPromptInjectionText(txt)) {
                 if (!lines.some(s => s.includes(txt) || txt.includes(s))) {
                     lines.push(txt);
                 }
@@ -4005,7 +4054,15 @@
         const labelledGroup = targetEl.closest('[role="radiogroup"][aria-labelledby], [role="group"][aria-labelledby]');
         if (labelledGroup) {
             const labelledTxt = getAriaLabelledByText(labelledGroup);
-            if (labelledTxt.length >= 4) return labelledTxt;
+            if (labelledTxt.length >= 4 && !isPromptInjectionText(labelledTxt)) return labelledTxt;
+        }
+        const isTextLikeControl = targetEl.tagName === 'TEXTAREA' ||
+            (targetEl.tagName === 'INPUT' && !['radio', 'checkbox'].includes((targetEl.type || '').toLowerCase()));
+        if (isTextLikeControl && targetEl.hasAttribute('aria-labelledby')) {
+            const directLabelled = getAriaLabelledByText(targetEl);
+            if (directLabelled.length >= 4 && !isPromptInjectionText(directLabelled)) {
+                return directLabelled;
+            }
         }
 
         // Conversational / side-by-side chat prompt layouts (e.g. Quest Mindshare [data-testid="message-text"] + [data-testid="instructions"])
@@ -4044,9 +4101,14 @@
 
         const candidates = Array.from(queryScope.querySelectorAll('h1, h2, h3, h4, legend, p, div, span, label, strong, b'))
             .filter(el => {
-                if (!isElementVisible(el) || isHudElement(el) || el.closest('header, nav, footer')) return false;
+                const headerAnc = el.closest('header');
+                const isQuestionHeader = Boolean(headerAnc && (
+                    headerAnc.closest('ps-question-container, ps-open-ended-question, form, main, .card, .question, .QuestionOuter, [class*="question" i]') ||
+                    el.matches('[role="heading"], [psquestiontitle], .question-title, .QuestionText, .question-text')
+                ));
+                if (!isElementVisible(el) || isHudElement(el) || isHiddenOrPromptInjectionElement(el) || el.closest('nav, footer') || (headerAnc && !isQuestionHeader)) return false;
                 if (el.contains(targetEl) || targetEl.contains(el)) return false;
-                const isExplicitQuestionText = el.matches('.cf-question__text, .cf-question__title, .QuestionText, .question-text, [class*="question__text" i]');
+                const isExplicitQuestionText = el.matches('.cf-question__text, .cf-question__title, .QuestionText, .question-text, .question-title, [psquestiontitle], [class*="question__text" i]');
                 if (!isExplicitQuestionText && el.children.length > 3) return false;
                 const r = el.getBoundingClientRect();
                 return r.top >= upperBoundaryY && (rect.top - r.bottom) >= -15 && r.height > 8;
@@ -4058,6 +4120,7 @@
         for (const el of candidates) {
             const txt = (el.innerText || '').replace(/\s+/g, ' ').trim();
             if (txt.length < 4 || txt.length > 500) continue;
+            if (isPromptInjectionText(txt)) continue;
             if (/^(select one|select all|all that apply|required|\*|next|back|continue|i can'?t answer this question|search\.{0,3}|filter\.{0,3}|question\s+\d+\s*(?:of|\/)\s*\d+)$/i.test(txt)) continue;
             if (!lines.some(l => l.includes(txt) || txt.includes(l))) {
                 lines.push(txt);
@@ -6234,9 +6297,13 @@ RULES:
     function findPromptAboveElement(element) {
         let curr = element.parentElement;
         for (let i = 0; i < 4 && curr; i++) {
-            const header = curr.querySelector('h1, h2, h3, h4, legend, .QuestionText, .question-text, [class*="instruction" i], p');
-            if (header && !header.contains(element) && (header.innerText || '').trim().length > 6) {
-                return header.innerText.trim();
+            const headers = curr.querySelectorAll('h1, h2, h3, h4, legend, [role="heading"], .question-title, .QuestionText, .question-text, [class*="instruction" i], p');
+            for (const header of headers) {
+                if (header.contains(element) || !isElementVisible(header) || isHiddenOrPromptInjectionElement(header)) continue;
+                const txt = (header.innerText || '').replace(/\s+/g, ' ').trim();
+                if (txt.length > 6 && !isPromptInjectionText(txt)) {
+                    return txt;
+                }
             }
             curr = curr.parentElement;
         }
