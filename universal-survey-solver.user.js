@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.45
+// @version      1.1.46
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -44,7 +44,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.45';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.46';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -904,7 +904,7 @@
                 roots,
                 'a, button, [role="button"], [class*="survey" i], [class*="offer" i]'
             ).filter(el => {
-                if (!isElementVisible(el) || isHudElement(el) || el.closest('header, nav, footer, [role="banner"], [role="navigation"]')) return false;
+                if (!isElementVisible(el) || isHudElement(el) || isInsideMediaPlayerChrome(el) || el.closest('header, nav, footer, [role="banner"], [role="navigation"]')) return false;
                 const r = el.getBoundingClientRect();
                 if (r.width < 110 || r.height < 42 || r.height > 230 || el.children.length > 10) return false;
                 const txt = (el.innerText || '').replace(/\s+/g, ' ').trim();
@@ -1786,6 +1786,7 @@
             const roots = cachedRoots || collectDocumentRoots();
             const hasForwardBtn = Boolean(findNextOrSubmitButton(roots));
             if (hasForwardBtn) return false;
+            if (findVideoGateOnPage(roots)) return false;
             const hasActiveInputs = queryAllInRoots(
                 roots,
                 'input:not([type="hidden"]), select, textarea, [role="radio"], [role="checkbox"], [role="listbox"][aria-expanded], [data-testid^="option-"]'
@@ -1875,30 +1876,182 @@
         return false;
     }
 
+    const VIDEO_PLAYER_CONTAINER_SEL = [
+        '.dq-videoplayer-player',
+        '.video-js',
+        '[class*="bc-player-" i]',
+        '.video__container',
+        '#sproutvideo-player-container',
+        '.sproutvideo-player',
+        '.jwplayer',
+        '.plyr',
+        '.mejs__container',
+        '.mejs-container',
+        '.flowplayer',
+        '.wistia_embed',
+        '.vidyard-player-container',
+        '.kaltura-player-container',
+        'mux-player',
+        '[id*="videoplayer" i]',
+        '[class*="videoplayer" i]',
+        '[class*="video-player" i]',
+        '[class*="video_player" i]',
+        '[class*="video__container" i]',
+        '[class*="video-container" i]',
+        '[class*="video-wrapper" i]',
+        '[class*="media-player" i]',
+        '[data-video-id]',
+        '[data-player][data-account]',
+        '[role="region"][aria-label*="video player" i]'
+    ].join(', ');
+
+    const VIDEO_IFRAME_SEL = [
+        'iframe[src*="sproutvideo" i]',
+        'iframe[src*="vimeo" i]',
+        'iframe[src*="youtube" i]',
+        'iframe[src*="youtu.be" i]',
+        'iframe[src*="wistia" i]',
+        'iframe[src*="jwplayer" i]',
+        'iframe[src*="jwpcdn" i]',
+        'iframe[src*="brightcove" i]',
+        'iframe[src*="vidyard" i]',
+        'iframe[src*="kaltura" i]',
+        'iframe[src*="dailymotion" i]',
+        'iframe[src*="cloudflarestream" i]',
+        'iframe[src*="videodelivery" i]',
+        'iframe[src*="mediadelivery" i]',
+        'iframe[src*="mux.com" i]',
+        'iframe[src*="panopto" i]',
+        'iframe[src*="loom.com" i]',
+        'iframe[src*="twitch.tv" i]',
+        'iframe[src*="video" i]',
+        'iframe[title*="video" i]',
+        'iframe[title*="player" i]',
+        'iframe[aria-label*="video" i]'
+    ].join(', ');
+
+    function isInsideMediaPlayerChrome(el) {
+        if (!el || !el.closest) return false;
+        return Boolean(el.closest(
+            '.video-js, .vjs-control-bar, .vjs-modal-dialog, .dq-videoplayer-player, [class*="bc-player-" i], .jwplayer, .plyr, .mejs__container, .mejs-container, .flowplayer, .wistia_embed, .video__container, #sproutvideo-player-container, .sproutvideo-player, [id*="videoplayer" i], [class*="videoplayer" i], [class*="video-player" i], [class*="video_player" i], [class*="audio-player" i], [class*="media-player" i], [role="region"][aria-label*="video player" i]'
+        ));
+    }
+
+    function isVideoTelemetryInput(el) {
+        if (!el) return false;
+        if (isInsideMediaPlayerChrome(el)) return true;
+        const qScope = el.closest('.question, .QuestionOuter, .cf-question, .cm-question, fieldset, form') || document.body;
+        if (!qScope) return false;
+        const hasPlayerInScope = Boolean(qScope.querySelector(`video, ${VIDEO_PLAYER_CONTAINER_SEL}, ${VIDEO_IFRAME_SEL}`));
+        if (!hasPlayerInScope) return false;
+
+        const rowLbl = extractRowLabelForInput(el) || '';
+        const ariaLbl = getAriaLabelledByText(el) || el.getAttribute('aria-label') || '';
+        const lblEl = findLabelForInput(el);
+        const lblTxt = lblEl ? (lblEl.innerText || '').replace(/\s+/g, ' ').trim() : '';
+        const idSig = `${el.id || ''} ${el.name || ''} ${el.getAttribute('aria-labelledby') || ''}`;
+        const labelCandidate = (lblTxt || rowLbl || ariaLbl).replace(/\s+/g, ' ').trim();
+
+        if (/(?:play[_-]?count|time[_-]?elapsed|elapsed[_-]?time|watch(?:ed)?[_-]?time|time[_-]?watched|percent[_-]?watched|video[_-]?(?:duration|status|time|log|count|played|completed))/i.test(idSig)) {
+            return true;
+        }
+        if (/^(?:play\s*count|elapsed\s*time|time\s*elapsed|watch(?:ed)?\s*time|time\s*watched|video\s*duration|percent(?:age)?\s*watched|play\s*duration|pause\s*count|seek\s*count|mute\s*count|video\s*status|video\s*log)$/i.test(labelCandidate)) {
+            return true;
+        }
+        return false;
+    }
+
+    function findPlayButtonInVideoContainer(container) {
+        if (!container) return null;
+        const rejectBtnRx = /\b(playback\s*rate|replay|pause|mute|unmute|fullscreen|picture|caption|subtitle|audio\s*track|chapter|seek\s*to\s*live|skip\s*backward|skip\s*forward|close|settings)\b/i;
+        const isPlayButtonCandidate = (el) => {
+            if (!el || !isElementVisible(el) || isHudElement(el)) return false;
+            if (el.disabled || el.getAttribute('aria-disabled') === 'true' || el.classList.contains('vjs-hidden')) return false;
+            const sig = `${el.getAttribute('title') || ''} ${el.getAttribute('aria-label') || ''} ${(el.innerText || '').replace(/\s+/g, ' ').trim()} ${typeof el.className === 'string' ? el.className : ''}`;
+            if (rejectBtnRx.test(sig)) return false;
+            return true;
+        };
+
+        const primarySelectors = [
+            '.vjs-big-play-button',
+            '.video__overlay',
+            '[class*="video__overlay" i]',
+            '.plyr__control--overlaid',
+            '.jw-icon-display',
+            '[class*="big-play" i]',
+            '[class*="play-overlay" i]'
+        ];
+        for (const sel of primarySelectors) {
+            const match = Array.from(container.querySelectorAll(sel)).find(isPlayButtonCandidate);
+            if (match) return match.closest('button, [role="button"], .video__overlay, [class*="video__overlay" i]') || match;
+        }
+
+        const secondarySelectors = [
+            '.vjs-play-control',
+            '.jw-icon-playback',
+            '[class*="play-button" i]',
+            '[class*="play-btn" i]',
+            '[class*="play_button" i]',
+            'button[title*="play" i]',
+            'button[aria-label*="play" i]',
+            '[role="button"][title*="play" i]',
+            '[role="button"][aria-label*="play" i]',
+            '[data-testid*="play" i]',
+            'svg.feather-play'
+        ];
+        for (const sel of secondarySelectors) {
+            const match = Array.from(container.querySelectorAll(sel)).find(isPlayButtonCandidate);
+            if (match) return match.closest('button, [role="button"], .video__overlay, [class*="video__overlay" i]') || match;
+        }
+        return null;
+    }
+
     function findVideoGateOnPage(roots) {
         const videoCandidates = queryAllInRoots(
             roots,
-            '.video__container, #sproutvideo-player-container, .sproutvideo-player, [class*="video-player" i], [class*="video__container" i], video, iframe[src*="sproutvideo" i], iframe[src*="vimeo" i], iframe[src*="youtube" i], iframe[src*="wistia" i], iframe[src*="jwplayer" i], iframe[src*="brightcove" i], iframe[title*="video" i], iframe[title*="player" i]'
-        ).filter(el => isElementVisible(el) && !isHudElement(el));
+            `${VIDEO_PLAYER_CONTAINER_SEL}, video, ${VIDEO_IFRAME_SEL}`
+        ).filter(el => {
+            if (!isElementVisible(el) || isHudElement(el)) return false;
+            if (el.tagName === 'IFRAME') {
+                const src = (el.getAttribute('src') || '').toLowerCase();
+                if (/recaptcha|hcaptcha|turnstile|arkoselabs|funcaptcha|geetest|doubleclick|googlesyndication/i.test(src)) return false;
+            }
+            const r = el.getBoundingClientRect();
+            return r.width >= 120 && r.height >= 70;
+        });
 
         if (videoCandidates.length === 0) return null;
 
-        const firstEl = videoCandidates[0];
-        const container = firstEl.closest('.video__container, #sproutvideo-player-container, [class*="video-player" i], [class*="video__container" i], .treatment') || firstEl.parentElement || firstEl;
-        const overlayPlay = queryAllInRoots(roots, '.video__overlay, [class*="video__overlay" i], [class*="play-button" i], [class*="big-play" i], button[aria-label*="play" i], [role="button"][aria-label*="play" i], svg.feather-play')
-            .find(el => isElementVisible(el) && !isHudElement(el) && (container.contains(el) || el.contains(firstEl)));
+        // Prefer a real <video> element or outermost video player container
+        const firstEl = videoCandidates.find(el => el.tagName === 'VIDEO') ||
+            videoCandidates.find(el => el.matches(VIDEO_PLAYER_CONTAINER_SEL)) ||
+            videoCandidates[0];
+        const container = firstEl.closest(
+            '.dq-videoplayer-player, .video-js, [class*="bc-player-" i], .video__container, #sproutvideo-player-container, .sproutvideo-player, .jwplayer, .plyr, .mejs__container, .mejs-container, .flowplayer, .wistia_embed, .vidyard-player-container, .kaltura-player-container, mux-player, [id*="videoplayer" i], [class*="videoplayer" i], [class*="video-player" i], [class*="video_player" i], [class*="video__container" i], [class*="video-container" i], [class*="video-wrapper" i], .treatment'
+        ) || firstEl.parentElement || firstEl;
+
         const videoEl = container.querySelector('video') || (firstEl.tagName === 'VIDEO' ? firstEl : null);
         const iframe = container.querySelector('iframe') || (firstEl.tagName === 'IFRAME' ? firstEl : null);
-        const progressBar = container.querySelector('.progress__bar, [class*="progress__bar" i], [role="progressbar"]');
-        const playTarget = overlayPlay ? (overlayPlay.closest('button, [role="button"], .video__overlay, [class*="video__overlay" i]') || overlayPlay) : null;
+        const progressBar = container.querySelector('.vjs-play-progress, .vjs-progress-holder[aria-valuenow], .progress__bar, [class*="progress__bar" i], [class*="play-progress" i], .jw-progress, [role="progressbar"]');
+        const playTarget = findPlayButtonInVideoContainer(container);
 
         return { container, playTarget, videoEl, iframe, progressBar };
     }
 
+    function parseClockSeconds(str) {
+        const m = String(str || '').trim().match(/^(\d+):(\d{2})(?::(\d{2}))?$/);
+        if (!m) return null;
+        if (m[3] !== undefined) return parseInt(m[1], 10) * 3600 + parseInt(m[2], 10) * 60 + parseInt(m[3], 10);
+        return parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
+    }
+
     function readVideoProgressPercent(gate) {
         if (!gate) return null;
-        if (gate.videoEl && isFinite(gate.videoEl.duration) && gate.videoEl.duration > 0) {
-            return Math.max(0, Math.min(100, (gate.videoEl.currentTime / gate.videoEl.duration) * 100));
+        if (gate.videoEl) {
+            if (gate.videoEl.ended) return 100;
+            if (isFinite(gate.videoEl.duration) && gate.videoEl.duration > 0) {
+                return Math.max(0, Math.min(100, (gate.videoEl.currentTime / gate.videoEl.duration) * 100));
+            }
         }
         if (gate.progressBar) {
             const ariaNow = parseFloat(gate.progressBar.getAttribute('aria-valuenow') || '');
@@ -1906,25 +2059,46 @@
             const styleW = (gate.progressBar.getAttribute('style') || '').match(/width\s*:\s*(\d+(?:\.\d+)?)%/i);
             if (styleW && styleW[1]) return Math.max(0, Math.min(100, parseFloat(styleW[1])));
         }
+        if (gate.container) {
+            const curEl = gate.container.querySelector('.vjs-current-time-display, [class*="current-time" i]');
+            const durEl = gate.container.querySelector('.vjs-duration-display, [class*="duration-display" i]');
+            const curSec = curEl ? parseClockSeconds(curEl.textContent) : null;
+            const durSec = durEl ? parseClockSeconds(durEl.textContent) : null;
+            if (curSec !== null && durSec !== null && durSec > 0) {
+                return Math.max(0, Math.min(100, (curSec / durSec) * 100));
+            }
+        }
         return null;
     }
 
-    async function ensureVideoPlaybackStarted(gate) {
-        if (!gate || !gate.container || startedVideoTargets.has(gate.container) || abortRequested) return;
+    async function ensureVideoPlaybackStarted(gate, forceRetry = false) {
+        if (!gate || !gate.container || abortRequested) return;
+        if (!forceRetry && startedVideoTargets.has(gate.container)) return;
         startedVideoTargets.add(gate.container);
 
-        updateHUD('Starting video...', 'farming');
+        updateHUD(forceRetry ? 'Retrying video play...' : 'Starting video...', 'farming');
         try { gate.container.scrollIntoView({ behavior: 'auto', block: 'center' }); } catch (e) {}
 
-        const clickTarget = (gate.playTarget && isElementVisible(gate.playTarget))
-            ? gate.playTarget
+        const livePlayTarget = findPlayButtonInVideoContainer(gate.container) || gate.playTarget;
+        const clickTarget = (livePlayTarget && isElementVisible(livePlayTarget))
+            ? livePlayTarget
             : ((gate.videoEl && gate.videoEl.paused && !gate.videoEl.ended) ? gate.videoEl : (gate.iframe || gate.container));
 
         if (clickTarget && isElementVisible(clickTarget)) {
             await triggerNativeClick(clickTarget, null, null);
+            await abortableSleep(180);
+            if (abortRequested) return;
         }
         if (gate.videoEl && gate.videoEl.paused && !gate.videoEl.ended) {
-            try { await gate.videoEl.play(); } catch (e) {}
+            try {
+                await gate.videoEl.play();
+            } catch (e) {
+                // If browser autoplay policy blocks unmuted playback, fall back to muted playback so the video finishes
+                try {
+                    gate.videoEl.muted = true;
+                    await gate.videoEl.play();
+                } catch (e2) {}
+            }
         }
     }
 
@@ -2186,12 +2360,14 @@
                 let nextBtn = findNextOrSubmitButton(postRoots);
                 const videoGate = stillUnanswered.length === 0 ? findVideoGateOnPage(postRoots) : null;
 
-                // Watch video gate (click once to start, wait until video completes / Next unlocks)
+                // Watch video gate (click to start, retry play if still paused at 0%, wait until video completes / Next unlocks)
                 if (videoGate && !nextBtn) {
                     await ensureVideoPlaybackStarted(videoGate);
                     if (abortRequested || !autoFarmActive) return;
 
                     const videoWaitStart = Date.now();
+                    let lastPlayRetryAt = videoWaitStart;
+                    let playRetryCount = 0;
                     const maxVideoWaitMs = 6 * 60 * 1000;
                     while (!abortRequested && autoFarmActive && (Date.now() - videoWaitStart) < maxVideoWaitMs) {
                         if (getSurveyIdentityKey() !== currentLoopSurveyKey) break;
@@ -2208,7 +2384,17 @@
                         const liveGate = findVideoGateOnPage(postRoots) || videoGate;
                         const pct = readVideoProgressPercent(liveGate);
                         const videoEnded = Boolean(liveGate.videoEl?.ended) || (pct !== null && pct >= 99);
-                        if (videoEnded) {
+                        const isStillPausedAtStart = !videoEnded && (
+                            (liveGate.videoEl && liveGate.videoEl.paused && (liveGate.videoEl.currentTime || 0) < 0.5) ||
+                            (liveGate.container?.classList?.contains('vjs-paused') && (!pct || pct < 1))
+                        );
+
+                        if (isStillPausedAtStart && playRetryCount < 3 && (Date.now() - lastPlayRetryAt) >= 3000) {
+                            playRetryCount++;
+                            lastPlayRetryAt = Date.now();
+                            await ensureVideoPlaybackStarted(liveGate, true);
+                            if (abortRequested || !autoFarmActive) return;
+                        } else if (videoEnded) {
                             updateHUD('Video done, waiting Next...', 'farming');
                         } else if (pct !== null && pct > 0) {
                             updateHUD(`Watching video (${Math.round(pct)}%)...`, 'farming');
@@ -2560,7 +2746,7 @@
             seen.add(candidate);
             if (!isElementVisible(candidate)) continue;
             const isSurveyNavButton = candidate.matches('.cf-navigation-next, .cf-navigation__button, .cm-navigation-next-button') || Boolean(candidate.closest('.cf-navigation, .cf-page__navigation, .cm-survey-navigation, .cm-navigation-buttons, [role="form"], form'));
-            if (candidate.closest('header, nav, [role="banner"], .bootstrap-select') || isHudElement(candidate)) continue;
+            if (candidate.closest('header, nav, [role="banner"], .bootstrap-select') || isHudElement(candidate) || isInsideMediaPlayerChrome(candidate)) continue;
             if (candidate.closest('[role="navigation"]') && !isSurveyNavButton) continue;
             if (candidate.classList.contains('dropdown-toggle') || candidate.getAttribute('data-toggle') === 'dropdown' || candidate.getAttribute('data-bs-toggle') === 'dropdown') continue;
             if (!includeDisabled && (candidate.disabled || candidate.getAttribute('aria-disabled') === 'true' || candidate.classList.contains('disabled') || candidate.classList.contains('is-disabled') || candidate.classList.contains('p-disabled') || candidate.classList.contains('p-btn--disabled'))) continue;
@@ -2731,6 +2917,12 @@
 
         if (allBlocks.length === 0) {
             if (!fromAutoFarm) {
+                const manualVideoGate = !findNextOrSubmitButton(roots) ? findVideoGateOnPage(roots) : null;
+                if (manualVideoGate) {
+                    await ensureVideoPlaybackStarted(manualVideoGate, true);
+                    updateHUD('Playing video...', 'active', 3000);
+                    return { solved: 1, hadError: false, hadBlocks: true };
+                }
                 if (detectBlockingCaptcha(roots, false)) {
                     updateHUD('Paused: CAPTCHA', 'error', 3000);
                 } else {
@@ -3423,7 +3615,7 @@
         const allNumInputs = queryAllInRoots(
             roots,
             'input[type="number"], input[inputmode="numeric"], input[inputmode="decimal"]'
-        ).filter(inp => isElementVisible(inp) && !isNumericTotalOrReadOnlyInput(inp) && !isSpecifyInput(inp) && !isHudElement(inp));
+        ).filter(inp => isElementVisible(inp) && !isNumericTotalOrReadOnlyInput(inp) && !isSpecifyInput(inp) && !isVideoTelemetryInput(inp) && !isHudElement(inp));
 
         if (allNumInputs.length >= 2) {
             const gridMap = new Map();
@@ -3477,7 +3669,7 @@
         const allTextInputs = queryAllInRoots(
             roots,
             'input:not([type="radio"]):not([type="checkbox"]):not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="number"]):not([type="range"]):not([type="file"]):not([type="image"]), textarea'
-        ).filter(inp => isElementVisible(inp) && !inp.disabled && !inp.readOnly && !handledInputs.has(inp) && !isSpecifyInput(inp) && !isSearchOrFilterInput(inp) && !isHoneypotOrHiddenInput(inp) && !isHudElement(inp) && inp.getAttribute('role') !== 'combobox' && !isChatOrMessagingInput(inp));
+        ).filter(inp => isElementVisible(inp) && !inp.disabled && !inp.readOnly && !handledInputs.has(inp) && !isSpecifyInput(inp) && !isSearchOrFilterInput(inp) && !isHoneypotOrHiddenInput(inp) && !isVideoTelemetryInput(inp) && !isHudElement(inp) && inp.getAttribute('role') !== 'combobox' && !isChatOrMessagingInput(inp));
 
         if (allTextInputs.length >= 2) {
             const textGroupMap = new Map();
@@ -3761,7 +3953,7 @@
 
         // D2. Explicit ARIA Role Groups
         const ariaChoices = queryAllInRoots(roots, '[role="radio"], [role="checkbox"], [role="option"]')
-            .filter(el => isElementVisible(el) && !handledInputs.has(el) && !handledCardElements.has(el) && !el.closest('select, [role="listbox"][aria-expanded]') && !isHudElement(el));
+            .filter(el => isElementVisible(el) && !handledInputs.has(el) && !handledCardElements.has(el) && !el.closest('select, [role="listbox"][aria-expanded]') && !isInsideMediaPlayerChrome(el) && !isHudElement(el));
 
         if (ariaChoices.length >= 2) {
             const ariaGroupMap = new Map();
@@ -3908,7 +4100,7 @@
 
         const allContainers = queryAllInRoots(roots, 'fieldset, [class*="question" i], [class*="survey" i], [class*="choices" i], [class*="options" i], div');
         for (const c of allContainers) {
-            if (!isElementVisible(c) || isHudElement(c) || c.closest('header, nav, footer, [role="banner"], [role="navigation"], [role="contentinfo"]')) continue;
+            if (!isElementVisible(c) || isHudElement(c) || isInsideMediaPlayerChrome(c) || c.closest('header, nav, footer, [role="banner"], [role="navigation"], [role="contentinfo"]')) continue;
             if (blocks.some(b => c.contains(b.element) || b.element.contains(c))) continue;
 
             const children = Array.from(c.children).filter(child => {
@@ -4000,7 +4192,7 @@
         }
 
         // F. Native Dropdowns (<select>, including bootstrap-select selectpicker proxies)
-        const selects = queryAllInRoots(roots, 'select').filter(s => isSelectOrProxyVisible(s) && !s.disabled && !isHudElement(s) && !isUtilityOrLanguageSelect(s));
+        const selects = queryAllInRoots(roots, 'select').filter(s => isSelectOrProxyVisible(s) && !s.disabled && !isHudElement(s) && !isInsideMediaPlayerChrome(s) && !isUtilityOrLanguageSelect(s));
         for (const s of selects) {
             const isAnswered = s.selectedIndex > 0 && s.value !== '' && !/^(select|choose|--)/i.test(s.options[s.selectedIndex]?.text);
             const prompt = extractPromptForSelect(s, allVisibleInputs);
@@ -4028,10 +4220,10 @@
 
         // F2. Range Sliders (<input type="range">, excluding video/audio player volume & seek scrubbers)
         const isMediaControlSlider = (r) => {
+            if (isInsideMediaPlayerChrome(r)) return true;
             const sig = `${r.getAttribute('aria-label') || ''} ${r.title || ''} ${r.id || ''} ${r.name || ''} ${typeof r.className === 'string' ? r.className : ''}`;
-            if (/\b(volume|audio|mute|seek|scrub|timeline|playback)\b/i.test(sig)) return true;
-            if (r.closest('.video__volume, [class*="volume" i], [class*="scrubber" i], [class*="seek" i]')) return true;
-            if (r.closest('.video__container, #sproutvideo-player-container, [class*="video-player" i], [class*="audio-player" i]') && !r.closest('[class*="question" i]')) return true;
+            if (/\b(volume|audio|mute|seek|scrub|timeline|playback|progress\s*bar|vjs-slider|vjs-progress|vjs-volume)\b/i.test(sig)) return true;
+            if (r.closest('.video__volume, [class*="volume" i], [class*="scrubber" i], [class*="seek" i], .vjs-control-bar, .vjs-progress-control')) return true;
             return false;
         };
         const ranges = queryAllInRoots(roots, 'input[type="range"], [role="slider"]')
@@ -4063,7 +4255,7 @@
         const remainingTextInputs = queryAllInRoots(
             roots,
             'textarea, input:not([type="radio"]):not([type="checkbox"]):not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="range"]):not([type="file"]):not([type="image"]), [contenteditable="true"]'
-        ).filter(t => isElementVisible(t) && !t.disabled && !t.readOnly && !handledInputs.has(t) && !isSpecifyInput(t) && !isSearchOrFilterInput(t) && !isNumericTotalOrReadOnlyInput(t) && !isHoneypotOrHiddenInput(t) && !isHudElement(t) && !t.closest('ps-captcha, [data-test-id="ps_feedback_modal"], [data-testid="ps_feedback_modal"]') && !/characters you see in the image|text you see in the image|captcha/i.test(`${t.getAttribute('aria-label') || ''} ${t.id || ''} ${t.name || ''}`) && t.getAttribute('role') !== 'combobox' && !isChatOrMessagingInput(t));
+        ).filter(t => isElementVisible(t) && !t.disabled && !t.readOnly && !handledInputs.has(t) && !isSpecifyInput(t) && !isSearchOrFilterInput(t) && !isNumericTotalOrReadOnlyInput(t) && !isHoneypotOrHiddenInput(t) && !isVideoTelemetryInput(t) && !isHudElement(t) && !t.closest('ps-captcha, [data-test-id="ps_feedback_modal"], [data-testid="ps_feedback_modal"]') && !/characters you see in the image|text you see in the image|captcha/i.test(`${t.getAttribute('aria-label') || ''} ${t.id || ''} ${t.name || ''}`) && t.getAttribute('role') !== 'combobox' && !isChatOrMessagingInput(t));
 
         for (const t of remainingTextInputs) {
             const prompt = extractPromptAboveGroup(t, allVisibleInputs) || findPromptAboveElement(t) || '';
@@ -6813,7 +7005,7 @@ RULES:
             if (el.disabled || el.getAttribute('aria-disabled') === 'true') continue;
             if (isHiddenOrPromptInjectionElement(el)) continue;
             if (el.closest('header, nav, footer, [role="banner"], [role="contentinfo"], ps-captcha') && !el.closest('form')) continue;
-            if (isSearchOrFilterInput(el) || isUtilityOrLanguageSelect(el) || isChatOrMessagingInput(el)) continue;
+            if (isSearchOrFilterInput(el) || isUtilityOrLanguageSelect(el) || isChatOrMessagingInput(el) || isInsideMediaPlayerChrome(el) || isVideoTelemetryInput(el)) continue;
 
             const r = el.getBoundingClientRect();
             if (r.width < 12 || r.height < 12 || r.height > 320 || r.width > window.innerWidth * 0.98) continue;
