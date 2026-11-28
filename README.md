@@ -1,6 +1,7 @@
 # Universal Survey Solver (Gemini)
 
 A Tampermonkey userscript that fills out web surveys using Google's Gemini API. It adds a small floating control bar to survey pages and includes an optional Auto-Farm mode that solves and clicks Next across pages.
+THIS IS A WORK IN PROGESS. EXPECT RAPID UPDATES AND CHANGES.
 
 ## Install
 
