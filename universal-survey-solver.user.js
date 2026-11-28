@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.55
+// @version      1.1.56
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -46,7 +46,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.55';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.56';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -394,6 +394,16 @@
             GM_registerMenuCommand('⚙️ Open Dashboard', () => {
                 openExternalTab(isConfiguredWelcomeUrl(WELCOME_PAGE_URL) ? WELCOME_PAGE_URL : GREASYFORK_SCRIPT_URL);
             });
+            if (!isOnWelcomePage() && location.hostname !== 'aistudio.google.com') {
+                GM_registerMenuCommand('👁️ Show / Hide HUD Here', () => {
+                    if (hudHost) {
+                        const hidden = hudHost.style.display === 'none';
+                        hudHost.style.display = hidden ? '' : 'none';
+                    } else {
+                        initHUD();
+                    }
+                });
+            }
         } catch (e) {}
     }
 
@@ -873,6 +883,72 @@
         return false;
     }
 
+    function isHardBlockedNonSurveySite(urlStr = location.href) {
+        try {
+            const u = new URL(urlStr, location.href);
+            const host = u.hostname.toLowerCase();
+            const path = u.pathname.toLowerCase();
+            if (isOnWelcomePage()) return true;
+            // Explicitly allow Google Forms & Microsoft Forms
+            if (host === 'docs.google.com' && path.startsWith('/forms/')) return false;
+            if (host === 'forms.gle' || host === 'forms.office.com' || host === 'forms.microsoft.com') return false;
+            if (host === 'localhost' || host === '127.0.0.1' || host === '::1') return true;
+            return /(?:^|\.)(?:github\.com|gist\.github\.com|githubusercontent\.com|gitlab\.com|bitbucket\.org|stackoverflow\.com|stackexchange\.com|npmjs\.com|greasyfork\.org|youtube\.com|youtu\.be|twitch\.tv|netflix\.com|hulu\.com|disneyplus\.com|max\.com|spotify\.com|soundcloud\.com|reddit\.com|discord\.com|discordapp\.com|twitter\.com|x\.com|instagram\.com|tiktok\.com|facebook\.com|messenger\.com|threads\.net|pinterest\.com|snapchat\.com|linkedin\.com|whatsapp\.com|telegram\.org|wikipedia\.org|wikimedia\.org|amazon\.com|ebay\.com|walmart\.com|target\.com|bestbuy\.com|etsy\.com|aliexpress\.com|chatgpt\.com|openai\.com|claude\.ai|anthropic\.com|gemini\.google\.com|aistudio\.google\.com|mail\.google\.com|drive\.google\.com|calendar\.google\.com|docs\.google\.com|sheets\.google\.com|slides\.google\.com|maps\.google\.com|meet\.google\.com|photos\.google\.com|accounts\.google\.com|www\.google\.com|google\.com|bing\.com|duckduckgo\.com|yahoo\.com|notion\.so|figma\.com|canva\.com|slack\.com|zoom\.us|dropbox\.com|icloud\.com|apple\.com|microsoft\.com|live\.com|outlook\.com|office\.com|cloudflare\.com|vercel\.com|netlify\.com|heroku\.com|stripe\.com|paypal\.com|chase\.com|bankofamerica\.com|wellsfargo\.com|steampowered\.com|store\.steampowered\.com|roblox\.com|epicgames\.com)$/i.test(host);
+        } catch (e) {
+            return false;
+        }
+    }
+
+    function isKnownSurveySite(urlStr = location.href) {
+        try {
+            const u = new URL(urlStr, location.href);
+            const host = u.hostname.toLowerCase();
+            const path = u.pathname.toLowerCase();
+            if (isHardBlockedNonSurveySite(urlStr)) return false;
+            if (isPanelReturnOrUtilityUrl(urlStr)) return true;
+            if (host === 'docs.google.com' && path.startsWith('/forms/')) return true;
+            if (host === 'forms.gle' || host === 'forms.office.com' || host === 'forms.microsoft.com') return true;
+            if (/(?:^|\.)(?:gain\.gg|primeearn\.com|primeopinion\.com|primeopinions\.com|freecash\.com|heypiggy\.com|brandedsurveys\.com|attapoll\.com|cpx-research\.com|swagbucks\.com|ayetstudios\.com|ayet\.io|bitlabs\.ai|pollfish\.com|tapresearch\.com|theoremreach\.com|inbrain\.ai|your-surveys\.com|samplicio\.us|cint\.com|purespectrum\.com|spectrumsurveys\.com|dynata\.com|toluna\.com|ipsos\.com|ipsosinteractive\.com|qualtrics\.com|surveymonkey\.com|decipherinc\.com|focusvision\.com|forsta\.com|confirmit\.com|alchemer\.com|surveygizmo\.com|typeform\.com|jotform\.com|questionpro\.com|zohopublic\.com|sogosurvey\.com|sawtoothsoftware\.com|cloudresearch\.com|prolific\.com|prolific\.co|mturk\.com|intellisurvey\.com|kantar\.com|lightspeedresearch\.com|nielsen\.com|harrisx\.com|yougov\.com|savanta\.com|questmindshare\.com|researchnow\.com|maruvoice\.com|medallia\.com|delighted\.com|surveyjs\.io|usamp\.com|luc\.id|lucidhq\.com|zamplia\.com|sago\.com|schlesingergroup\.com|innovatemr\.com|opinionoutpost\.com|inboxdollars\.com|mypoints\.com|qmee\.com|five-surveys\.com|fivesurveys\.com|hey-cash\.com|heycash\.com|earnhaus\.com|surveys\.com|surveylion\.com|surveyrouter\.com|surveyb\.com|researchresults\.com|voxco\.com|neburesearch\.com|checkmarket\.com|snapsurveys\.com|questionworld\.com|panelbase\.net|acop\.com|globaltestmarket\.com|lifepointspanel\.com|mysurvey\.com|valopinions\.com|valuedopinions\.com|opinionworld\.com|e-rewards\.com|epollsurveys\.com|pineconeresearch\.com|mintvine\.com|crowdology\.com|panelpolls\.com|mobrog\.com|triaba\.com|surveoo\.com|surveyeah\.com|paidviewpoint\.com)$/i.test(host)) {
+                return true;
+            }
+            if (/^(?:surveys?|panel|research|study|studies|poll|polls|feedback|questionnaire|screener|cawi|wix)\./i.test(host)) {
+                return true;
+            }
+            if (/(?:^|\/)(?:survey|surveys|selfserve|jfe\/form|mriweb|cawi|questionnaire|screener|survey-clk)(?:\/|$|\?)/i.test(path)) {
+                return true;
+            }
+            return false;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    function isLikelySurveyDom(cachedRoots = null) {
+        if (isHardBlockedNonSurveySite()) return false;
+        if (isKnownSurveySite()) return true;
+        try {
+            const roots = cachedRoots || collectDocumentRoots();
+            if (isOfferWallPage(roots) || detectAyetScreenoutPage(roots)) return true;
+
+            // 1. Known survey platform DOM fingerprints (zero-token, instant)
+            const platformMarker = queryAllInRoots(
+                roots,
+                '.QuestionOuter, .QuestionBody, .cf-question, .cm-question, .sq-atm1d-widget, .sq-ranksort, .sq-cardrating-widget, .sd-question, .qartstool, .fir-icon, #NextButton, #cm-NextButton, #btn_continue, #movenextbtn, #sg_NextButton, [data-test-id^="ps-"], ps-question-container, [class*="SurveyFailureStatus_"], [class*="SurveyGrid_surveyContainer"], form[action*="selfserve" i], form[action*="survey" i], input[name="sGizmoNextButton"], .survey-body, .survey-section'
+            ).find(el => isElementVisible(el) || el.tagName === 'FORM' || el.tagName === 'INPUT');
+            if (platformMarker) return true;
+
+            // 2. Detected question blocks + survey navigation or survey vocabulary
+            const blocks = findAllQuestionBlocksOnPage(roots);
+            if (blocks.length > 0) {
+                const hasSurveyNext = Boolean(findNextOrSubmitButton(roots, true));
+                const bodySample = (document.body?.innerText || '').slice(0, 2500);
+                const hasSurveyCopy = /\b(survey|questionnaire|qualify|screened\s+out|select\s+all\s+that\s+apply|strongly\s+agree|strongly\s+disagree|somewhat\s+agree|how\s+likely\s+are\s+you|thank\s+you\s+for\s+participating|your\s+responses?\s+will\s+be\s+kept\s+confidential|this\s+study)\b/i.test(bodySample);
+                if (hasSurveyNext || hasSurveyCopy) return true;
+            }
+        } catch (e) {}
+        return false;
+    }
+
     function isOfferWallPage(roots = null) {
         try {
             const docRoots = roots || [document];
@@ -1018,7 +1094,7 @@
     }
 
     function readAutoFarmFlag() {
-        if (isOnWelcomePage()) return false;
+        if (isOnWelcomePage() || isHardBlockedNonSurveySite()) return false;
         const onOfferWall = isOfferWallPage();
         const trueAuto = isTrueAutoEnabled();
         const currentKey = getSurveyIdentityKey();
@@ -1062,6 +1138,10 @@
         const handoff = readAutoFarmHandoff();
         if (handoff && !handoff.trueAutoReturn && handoff.fromOrigin !== location.origin && (!entry || (handoff.ts || 0) >= (entry.ts || 0))) {
             const bootRoots = collectDocumentRoots();
+            const isValidSurveyHandoffTarget = isKnownSurveySite() || isExternalSurveyReferrer(document.referrer) || isLikelySurveyDom(bootRoots);
+            if (!isValidSurveyHandoffTarget) {
+                return false;
+            }
             if (detectEndOfSurveyPage(bootRoots) && !detectSurveyFailureEndPage(bootRoots)) {
                 clearAutoFarmHandoff();
                 return false;
@@ -1989,7 +2069,40 @@
             return;
         }
 
-        initHUD();
+        const tryMountMainHud = () => {
+            if (hudElement) return true;
+            if (isHardBlockedNonSurveySite()) return false;
+            if (isKnownSurveySite() || isLikelySurveyDom()) {
+                initHUD();
+                return true;
+            }
+            return false;
+        };
+
+        if (!isHardBlockedNonSurveySite() && !tryMountMainHud()) {
+            let hudObs = null;
+            let hudCheckTimer = null;
+            try {
+                hudObs = new MutationObserver(() => {
+                    if (hudElement) {
+                        if (hudObs) hudObs.disconnect();
+                        return;
+                    }
+                    clearTimeout(hudCheckTimer);
+                    hudCheckTimer = setTimeout(() => {
+                        if (tryMountMainHud() && hudObs) {
+                            hudObs.disconnect();
+                        }
+                    }, 350);
+                });
+                hudObs.observe(document.documentElement || document.body, { childList: true, subtree: true });
+                setTimeout(() => {
+                    clearTimeout(hudCheckTimer);
+                    if (hudObs) hudObs.disconnect();
+                }, 8000);
+            } catch (e) {}
+        }
+
         window.addEventListener('message', (e) => {
             if (e?.data?.__gtSurveyFrameActive && hudHost && !isProcessing && !autoFarmActive) {
                 try {
@@ -2001,9 +2114,9 @@
         });
     } else {
         const tryActivateSubFrame = () => {
-            if (subFrameActivated) return true;
+            if (subFrameActivated || isHardBlockedNonSurveySite()) return true;
             try {
-                if (findAllQuestionBlocksOnPage(collectDocumentRoots()).length > 0) {
+                if (isLikelySurveyDom(collectDocumentRoots()) && findAllQuestionBlocksOnPage(collectDocumentRoots()).length > 0) {
                     subFrameActivated = true;
                     initHUD();
                     try { window.top.postMessage({ __gtSurveyFrameActive: true }, '*'); } catch (e) {}
@@ -8233,6 +8346,7 @@ RULES:
     // Auto-resume Auto-Farm across full page navigations and cross-origin survey redirects within the same tab
     const bootFarmMode = readAutoFarmFlag();
     if (bootFarmMode && subFrameActivated && !autoFarmActive && !autoFarmLoopRunning) {
+        initHUD();
         startAutoFarm(bootFarmMode);
     }
 })();
