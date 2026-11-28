@@ -1743,7 +1743,7 @@
             <h2 class="optional-title">Saved Profile</h2>
             <span id="profileSummaryBadge" class="soft-badge is-neutral">Optional</span>
           </div>
-          <span id="profileSummarySub" class="optional-sub">Save an age, ZIP code, and job so your answers never contradict each other.</span>
+          <span id="profileSummarySub" class="optional-sub">Save a date of birth, ZIP code, and job so your age and answers never contradict each other.</span>
         </div>
         <div class="optional-summary-right">
           <svg class="chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
@@ -1767,8 +1767,11 @@
               <input id="profEmail" type="email" class="input" placeholder="jordan.ellis89@gmail.com" />
             </div>
             <div class="profile-field">
-              <label for="profAge">Age</label>
-              <input id="profAge" type="number" min="18" max="99" class="input" placeholder="34" />
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <label for="profDob">Date of Birth</label>
+                <span id="profDobAgeReadout" style="font-size:11.5px;color:var(--accent-text);font-weight:600;"></span>
+              </div>
+              <input id="profDob" type="date" min="1920-01-01" max="2010-12-31" class="input" />
             </div>
             <div class="profile-field">
               <label for="profGender">Gender</label>
@@ -1909,10 +1912,11 @@
       const saveProfileBtn = document.getElementById('saveProfileBtn');
       const sampleProfileBtn = document.getElementById('sampleProfileBtn');
       const clearProfileBtn = document.getElementById('clearProfileBtn');
+      const profDobAgeReadout = document.getElementById('profDobAgeReadout');
       const profileFields = {
         name: document.getElementById('profName'),
         email: document.getElementById('profEmail'),
-        age: document.getElementById('profAge'),
+        dob: document.getElementById('profDob'),
         gender: document.getElementById('profGender'),
         zip: document.getElementById('profZip'),
         location: document.getElementById('profLocation'),
@@ -2117,11 +2121,26 @@
       // Saved Profile
       const PROFILE_LS_KEY = 'gt_welcome_profile_v1';
       const SAMPLE_PERSONAS = [
-        { name: 'Jordan Ellis', email: 'jordan.ellis89@gmail.com', age: '36', gender: 'Male', zip: '60611', location: 'Chicago, IL', job: 'Supply chain analyst, full-time', income: '$75,000 - $99,999', household: 'Married, 1 child', politics: 'Moderate', notes: 'B.S. business, owns townhouse, uses Netflix and YouTube on smart TV' },
-        { name: 'Maya Patel', email: 'maya.patel94@gmail.com', age: '31', gender: 'Female', zip: '78704', location: 'Austin, TX', job: 'UX researcher, full-time', income: '$100,000 - $149,999', household: 'Partnered, no children', politics: 'Somewhat liberal', notes: 'M.S. HCI, rents apartment, watches Hulu/Max on Apple TV' },
-        { name: 'Devon Brooks', email: 'dbrooks.work@yahoo.com', age: '44', gender: 'Male', zip: '43215', location: 'Columbus, OH', job: 'Operations supervisor, full-time', income: '$75,000 - $99,999', household: 'Married, 2 children', politics: 'Somewhat conservative', notes: 'Associate degree, drives SUV, watches YouTube TV and Prime Video' },
-        { name: 'Elena Morales', email: 'elena.m78@gmail.com', age: '28', gender: 'Female', zip: '98101', location: 'Seattle, WA', job: 'Registered nurse, full-time', income: '$50,000 - $74,999', household: 'Single, no children', politics: 'Independent', notes: 'B.S.N., shares apartment, listens to Spotify and streams Roku' }
+        { name: 'Jordan Ellis', email: 'jordan.ellis89@gmail.com', dob: '1989-06-14', gender: 'Male', zip: '60611', location: 'Chicago, IL', job: 'Supply chain analyst, full-time', income: '$75,000 - $99,999', household: 'Married, 1 child', politics: 'Moderate', notes: 'B.S. business, owns townhouse, uses Netflix and YouTube on smart TV' },
+        { name: 'Maya Patel', email: 'maya.patel94@gmail.com', dob: '1994-11-03', gender: 'Female', zip: '78704', location: 'Austin, TX', job: 'UX researcher, full-time', income: '$100,000 - $149,999', household: 'Partnered, no children', politics: 'Somewhat liberal', notes: 'M.S. HCI, rents apartment, watches Hulu/Max on Apple TV' },
+        { name: 'Devon Brooks', email: 'dbrooks.work@yahoo.com', dob: '1982-03-22', gender: 'Male', zip: '43215', location: 'Columbus, OH', job: 'Operations supervisor, full-time', income: '$75,000 - $99,999', household: 'Married, 2 children', politics: 'Somewhat conservative', notes: 'Associate degree, drives SUV, watches YouTube TV and Prime Video' },
+        { name: 'Elena Morales', email: 'elena.m78@gmail.com', dob: '1998-08-19', gender: 'Female', zip: '98101', location: 'Seattle, WA', job: 'Registered nurse, full-time', income: '$50,000 - $74,999', household: 'Single, no children', politics: 'Independent', notes: 'B.S.N., shares apartment, listens to Spotify and streams Roku' }
       ];
+
+      function computeAgeFromDob(dobStr) {
+        const m = String(dobStr || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (!m) return null;
+        const y = parseInt(m[1], 10);
+        const mo = parseInt(m[2], 10);
+        const d = parseInt(m[3], 10);
+        if (y < 1900 || mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+        const now = new Date();
+        let age = now.getFullYear() - y;
+        const curMo = now.getMonth() + 1;
+        const curDay = now.getDate();
+        if (curMo < mo || (curMo === mo && curDay < d)) age--;
+        return (age >= 0 && age <= 120) ? age : null;
+      }
 
       function setProfileMessage(text, tone) {
         profileStatusNote.textContent = text;
@@ -2137,13 +2156,18 @@
         for (const [k, el] of Object.entries(profileFields)) {
           out[k] = String(el?.value || '').trim();
         }
+        const exactAge = computeAgeFromDob(out.dob);
+        out.age = exactAge !== null ? String(exactAge) : '';
         return out;
       }
 
       function summarizeProfile(p) {
         const parts = [];
         if (p.name) parts.push(p.name);
-        if (p.age) parts.push(`${p.age}`);
+        const exactAge = computeAgeFromDob(p.dob);
+        if (exactAge !== null) parts.push(`${exactAge} (${p.dob})`);
+        else if (p.dob) parts.push(p.dob);
+        else if (p.age) parts.push(`${p.age}`);
         if (p.location) parts.push(p.location);
         else if (p.zip) parts.push(p.zip);
         if (p.job) parts.push(p.job.split(',')[0]);
@@ -2151,6 +2175,10 @@
       }
 
       function syncProfileSummary(p = readProfileForm()) {
+        const exactAge = computeAgeFromDob(p.dob);
+        if (profDobAgeReadout) {
+          profDobAgeReadout.textContent = exactAge !== null ? `Age: ${exactAge}` : '';
+        }
         const hasAny = Object.values(p).some(Boolean);
         clearProfileBtn.classList.toggle('is-hidden', !hasAny);
         if (hasAny) {
@@ -2160,7 +2188,7 @@
         } else {
           profileSummaryBadge.textContent = 'Optional';
           profileSummaryBadge.classList.add('is-neutral');
-          profileSummarySub.textContent = 'Save an age, ZIP code, and job so your answers never contradict each other.';
+          profileSummarySub.textContent = 'Save a date of birth, ZIP code, and job so your age and answers never contradict each other.';
         }
         return hasAny;
       }
