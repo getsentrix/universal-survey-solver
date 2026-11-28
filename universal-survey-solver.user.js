@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.47
+// @version      1.1.48
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -44,7 +44,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.47';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.48';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -3364,15 +3364,27 @@
         const placeholder = (inp.getAttribute('placeholder') || '').trim();
         const ariaLabel = (inp.getAttribute('aria-label') || '').trim();
         const titleAttr = (inp.getAttribute('title') || '').trim();
-        const searchLabelRx = /^\s*(?:search|filter|type\s+to\s+(?:search|filter)|find\s+(?:an?\s+)?(?:option|item|answer)|quick\s*(?:search|filter))(?:\b|\.{2,3}|…|$)/i;
-        if (searchLabelRx.test(placeholder) || searchLabelRx.test(ariaLabel) || searchLabelRx.test(titleAttr)) {
-            return true;
+        const assocLabel = findLabelForInput(inp);
+        const assocLabelText = (assocLabel?.innerText || '').replace(/\s+/g, ' ').trim();
+        const labelledByText = getAriaLabelledByText(inp);
+        const muiControl = inp.closest('.MuiFormControl-root, .MuiTextField-root');
+        const muiLabelText = muiControl
+            ? (muiControl.querySelector('label, legend')?.innerText || '').replace(/\s+/g, ' ').trim()
+            : '';
+
+        const searchLabelRx = /^\s*(?:search(?:\s+(?:for\s+)?(?:an?\s+)?(?:answer|option|item|choice|response)s?)?|filter(?:\s+(?:by|answers?|options?|items?|choices?))?|type\s+to\s+(?:search|filter)|find\s+(?:an?\s+)?(?:option|item|answer)|quick\s*(?:search|filter))(?:\b|\.{2,3}|…|$)/i;
+        for (const candidate of [placeholder, ariaLabel, titleAttr, assocLabelText, labelledByText, muiLabelText]) {
+            if (candidate && searchLabelRx.test(candidate)) {
+                return true;
+            }
         }
 
         const attrSig = `${inp.id || ''} ${inp.name || ''} ${typeof inp.className === 'string' ? inp.className : ''} ${inp.getAttribute('data-testid') || ''}`;
-        if (/(?:^|[\s_-])(search|filter|searchbox|search[-_]?input|filter[-_]?input|option[-_]?search|choice[-_]?filter|typeahead)(?:$|[\s_-])/i.test(attrSig)) {
-            // Confirm this is a list filter box rather than a standalone question about search engines
-            const scope = inp.closest('form, fieldset, [role="dialog"], main, section') || document.body;
+        const hasSearchAttr = /(?:^|[\s_-])(search|filter|searchbox|search[-_]?input|filter[-_]?input|option[-_]?search|choice[-_]?filter|typeahead)(?:$|[\s_-])/i.test(attrSig);
+        const hasMuiFilterAdornment = Boolean(muiControl && muiControl.querySelector('[data-testid="SearchIcon"], [data-testid="ClearIcon"]'));
+        if (hasSearchAttr || hasMuiFilterAdornment) {
+            // Confirm this is a list filter box rather than a standalone question
+            const scope = inp.closest('form, fieldset, [role="dialog"], main, section, [class*="ProfilerUi" i], [class*="PageContainer" i]') || document.body;
             const choiceCount = scope ? scope.querySelectorAll('input[type="radio"], input[type="checkbox"], [role="radio"], [role="checkbox"], [role="option"]').length : 0;
             if (choiceCount >= 2) return true;
         }
@@ -4533,7 +4545,7 @@
             const txt = (el.innerText || '').replace(/\s+/g, ' ').trim();
             if (txt.length < 4 || txt.length > 500) continue;
             if (isPromptInjectionText(txt)) continue;
-            if (/^(select one|select all|all that apply|required|\*|next|back|continue|i can'?t answer this question|search\.{0,3}|filter\.{0,3}|question\s+\d+\s*(?:of|\/)\s*\d+)$/i.test(txt)) continue;
+            if (/^(select one|select all|all that apply|required|\*|next|back|continue|i can'?t answer this question|search(?:\s+(?:for\s+)?(?:an?\s+)?(?:answer|option|item|choice)s?)?\.{0,3}|filter(?:\s+(?:answers?|options?|items?|choices?))?\.{0,3}|question\s+\d+\s*(?:of|\/)\s*\d+)$/i.test(txt)) continue;
             if (!lines.some(l => l.includes(txt) || txt.includes(l))) {
                 lines.push(txt);
             }
@@ -7116,6 +7128,7 @@ RULES:
             if (isHiddenOrPromptInjectionElement(el)) continue;
             if (el.closest('header, nav, footer, [role="banner"], [role="contentinfo"], ps-captcha') && !el.closest('form')) continue;
             if (isSearchOrFilterInput(el) || isUtilityOrLanguageSelect(el) || isChatOrMessagingInput(el) || isInsideMediaPlayerChrome(el) || isVideoTelemetryInput(el)) continue;
+            if (el.querySelector?.('[data-testid="ClearIcon"], [data-testid="SearchIcon"]') && el.closest?.('.MuiFormControl-root, .MuiTextField-root')) continue;
 
             const r = el.getBoundingClientRect();
             if (r.width < 12 || r.height < 12 || r.height > 320 || r.width > window.innerWidth * 0.98) continue;
