@@ -1217,6 +1217,30 @@
       gap: 16px;
     }
 
+    .profile-disclaimer {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background-color: var(--surface-soft);
+      font-size: 13px;
+      line-height: 1.45;
+      color: var(--text-muted);
+    }
+
+    .profile-disclaimer svg {
+      flex-shrink: 0;
+      margin-top: 2px;
+      color: var(--accent-text);
+    }
+
+    .profile-disclaimer strong {
+      color: var(--text);
+      font-weight: 600;
+    }
+
     .profile-grid {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1751,6 +1775,11 @@
       </summary>
 
       <div class="optional-content">
+        <div class="profile-disclaimer" role="note">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+          <div><strong>Privacy note:</strong> These details stay saved locally in your browser and are <strong>only used to personalize survey answers and avoid screenouts</strong>. You don't have to use real info—feel free to enter a made-up persona or click <strong>Fill Sample</strong>.</div>
+        </div>
+
         <div class="field-top">
           <span class="field-label">Fill in whatever you want (or click Fill Sample)</span>
           <span id="profileStatusNote" class="field-status" role="status" aria-live="polite">Saved locally on your browser</span>
@@ -2435,4 +2464,3 @@
   </script>
 </body>
 </html>
-
