@@ -1482,7 +1482,7 @@
   <main id="main-content" class="wrap main">
     <!-- Hero -->
     <section class="hero">
-      <h1>Get started in 2 minutes.</h1>
+      <h1 id="heroHeading">Get started in 2 minutes.</h1>
       <p>Paste a free Google Gemini key, open any survey, and press <strong>Auto</strong> on the floating bar. That's all you need.</p>
     </section>
 
@@ -1933,6 +1933,7 @@
       const downloadLogsBtn = document.getElementById('downloadLogsBtn');
       const clearLogsBtn = document.getElementById('clearLogsBtn');
 
+      const heroHeading = document.getElementById('heroHeading');
       const profileDetails = document.getElementById('step-profile');
       const profileSummaryBadge = document.getElementById('profileSummaryBadge');
       const profileSummarySub = document.getElementById('profileSummarySub');
@@ -2203,10 +2204,16 @@
         return parts.join(' · ');
       }
 
+      const DEFAULT_HERO_HEADING = 'Get started in 2 minutes.';
+
       function syncProfileSummary(p = readProfileForm()) {
         const exactAge = computeAgeFromDob(p.dob);
         if (profDobAgeReadout) {
           profDobAgeReadout.textContent = exactAge !== null ? `Age: ${exactAge}` : '';
+        }
+        if (heroHeading) {
+          const profileName = String(p?.name || '').trim();
+          heroHeading.textContent = profileName ? `Welcome, ${profileName}.` : DEFAULT_HERO_HEADING;
         }
         const hasAny = Object.values(p).some(Boolean);
         clearProfileBtn.classList.toggle('is-hidden', !hasAny);
