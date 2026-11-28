@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.52
+// @version      1.1.53
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -45,7 +45,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.52';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.53';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -2167,12 +2167,93 @@
         return null;
     }
 
+    function detectTimedNextDelayMs(cachedRoots = null) {
+        try {
+            const roots = cachedRoots || collectDocumentRoots();
+            const chunks = [];
+            const bodyTxt = (document.body?.innerText || '').slice(0, 4000);
+            if (bodyTxt) chunks.push(bodyTxt);
+
+            // Include disabled Next/Continue button label (e.g. "Continue (28)" or "Next (15s)")
+            const disabledNext = findNextOrSubmitButton(roots, true);
+            if (disabledNext) {
+                const btnTxt = (disabledNext.innerText || disabledNext.value || disabledNext.getAttribute('aria-label') || '').trim();
+                if (btnTxt) chunks.push(btnTxt);
+            }
+
+            const combined = chunks.join('\n').replace(/[\t\r]+/g, ' ');
+            if (!combined.trim()) return 0;
+
+            const wordNums = {
+                a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5,
+                ten: 10, fifteen: 15, twenty: 20, 'twenty-five': 25, thirty: 30,
+                forty: 40, 'forty-five': 45, fifty: 50, sixty: 60, ninety: 90
+            };
+            const parseDurSec = (numStr, unitStr) => {
+                const s = String(numStr || '').trim().toLowerCase();
+                if (!s) return null;
+                if (s.includes(':')) {
+                    const p = s.split(':');
+                    if (p.length === 2 && /^\d+$/.test(p[0]) && /^\d+$/.test(p[1])) {
+                        return parseInt(p[0], 10) * 60 + parseInt(p[1], 10);
+                    }
+                    return null;
+                }
+                const val = /^\d+(?:\.\d+)?$/.test(s) ? parseFloat(s) : wordNums[s];
+                if (val === undefined || isNaN(val)) return null;
+                const u = String(unitStr || 's').trim().toLowerCase();
+                return u.startsWith('m') ? Math.round(val * 60) : Math.round(val);
+            };
+
+            const dur = '(?:(\\d+:\\d{2})|(\\d+(?:\\.\\d+)?|a|an|one|two|three|four|five|ten|fifteen|twenty(?:-five)?|thirty|forty(?:-five)?|fifty|sixty|ninety)\\s*(seconds?|secs?|s|minutes?|mins?|m)\\b)';
+            const patterns = [
+                new RegExp(`(?:next|continue|submit|forward|proceed|arrow|button)[^.!?\\n]{0,60}?\\b(?:will\\s+)?(?:appear|show(?:\\s+up)?|be\\s+(?:enabled|available|active|shown|clickable)|enable|unlock|activate|become\\s+(?:active|available|enabled|visible))\\b[^.!?\\n]{0,35}?\\b(?:after|in)\\s+(?:about\\s+|at\\s+least\\s+)?${dur}`, 'gi'),
+                new RegExp(`\\b(?:able\\s+to|can|may)\\s+(?:proceed|continue|advance|move\\s+on|click\\s+(?:next|continue))[^.!?\\n]{0,30}?\\b(?:after|in)\\s+(?:about\\s+|at\\s+least\\s+)?${dur}`, 'gi'),
+                new RegExp(`\\b(?:after|in)\\s+(?:at\\s+least\\s+|a\\s+minimum\\s+of\\s+)?${dur}[^.!?\\n]{0,45}?\\b(?:next|continue|submit|proceed|advance|button|arrow|active|enabled|appear)\\b`, 'gi'),
+                new RegExp(`\\b(?:please\\s+wait|must\\s+wait|wait(?:\\s+at\\s+least|\\s+for)?|spend\\s+at\\s+least|minimum\\s+of|read\\s+(?:carefully\\s+)?for(?:\\s+at\\s+least)?)\\s+${dur}`, 'gi'),
+                new RegExp(`\\b${dur}\\s*(?:remaining|left)\\b`, 'gi'),
+                /\b(?:next|continue|proceed|submit)\s*(?:\(\s*(\d+:\d{2}|\d+)\s*(s|sec|secs|seconds?)?\s*\)|in\s+(\d+:\d{2}|\d+)\s*(s|sec|secs|seconds?)?\b)/gi
+            ];
+
+            let bestSec = 0;
+            for (let idx = 0; idx < patterns.length; idx++) {
+                const rx = patterns[idx];
+                let m;
+                while ((m = rx.exec(combined)) !== null) {
+                    let n, u;
+                    if (idx === 5) {
+                        n = m[1] || m[3];
+                        u = m[2] || m[4] || 's';
+                    } else if (m[1]) {
+                        n = m[1];
+                        u = '';
+                    } else {
+                        n = m[2];
+                        u = m[3];
+                    }
+                    const sec = parseDurSec(n, u);
+                    if (sec && sec >= 2 && sec <= 300) {
+                        bestSec = Math.max(bestSec, sec);
+                    }
+                }
+            }
+            if (bestSec > 0) return bestSec * 1000;
+
+            const videoWaitCue = /(?:next|continue|submit|forward|proceed|arrow|button)[^.!?\n]{0,60}?\b(?:appear|enable|enabled|unlock|active|available|proceed|continue)\b[^.!?\n]{0,50}?\b(?:video|clip|commercial|ad|audio)\b|\b(?:watch|view|finish)\s+(?:the\s+)?(?:entire\s+|full\s+)?(?:video|clip|commercial)\b[^.!?\n]{0,60}?\b(?:next|continue|proceed|button|appear|unlock)\b/i;
+            if (videoWaitCue.test(combined)) {
+                return 120000;
+            }
+        } catch (e) {}
+        return 0;
+    }
+
     function detectEndOfSurveyPage(cachedRoots = null) {
         try {
             const roots = cachedRoots || collectDocumentRoots();
             const hasForwardBtn = Boolean(findNextOrSubmitButton(roots));
             if (hasForwardBtn) return false;
             if (findVideoGateOnPage(roots)) return false;
+            if (detectTimedNextDelayMs(roots) > 0) return false;
             const hasActiveInputs = queryAllInRoots(
                 roots,
                 'input:not([type="hidden"]), select, textarea, [role="radio"], [role="checkbox"], [role="listbox"][aria-expanded], [data-testid^="option-"]'
@@ -2772,7 +2853,13 @@
                     let playRetryCount = 0;
                     const maxVideoWaitMs = 6 * 60 * 1000;
                     while (!abortRequested && autoFarmActive && (Date.now() - videoWaitStart) < maxVideoWaitMs) {
+                        if (hasGlobalKillSince(autoFarmStartedAt)) {
+                            executeLocalHardStop('Stopped: API limit');
+                            return;
+                        }
                         if (getSurveyIdentityKey() !== currentLoopSurveyKey) break;
+                        heartbeatActiveTabLock('survey');
+                        stampAutoFarmHandoff();
                         postRoots = collectDocumentRoots();
                         nextBtn = findNextOrSubmitButton(postRoots);
                         if (nextBtn) {
@@ -2811,19 +2898,50 @@
                     postBlocks = findAllQuestionBlocksOnPage(postRoots);
                 }
 
-                // If Next is present but briefly disabled (e.g. async enable or short countdown), wait for it to unlock
+                // If Next is disabled or delayed by a page timer (e.g. "Next button will appear after 30 seconds"), wait dynamically
                 const needsUndetectedAnswer = postBlocks.length === 0 && /\b(please select (?:an )?answer|select an option to continue|please answer)\b/i.test((document.body?.innerText || '').slice(0, 2000));
-                if (!nextBtn && stillUnanswered.length === 0 && !needsUndetectedAnswer && findNextOrSubmitButton(postRoots, true)) {
-                    updateHUD('Waiting for Next...', 'farming');
+                const timedDelayMs = (!nextBtn && stillUnanswered.length === 0 && !needsUndetectedAnswer) ? detectTimedNextDelayMs(postRoots) : 0;
+                const hasDisabledNext = !nextBtn && Boolean(findNextOrSubmitButton(postRoots, true));
+                if (!nextBtn && stillUnanswered.length === 0 && !needsUndetectedAnswer && (hasDisabledNext || timedDelayMs > 0)) {
+                    const waitCapMs = timedDelayMs > 0
+                        ? Math.min(315000, Math.max(15000, timedDelayMs + 8000))
+                        : 15000;
                     const unlockStart = Date.now();
-                    while (!abortRequested && autoFarmActive && (Date.now() - unlockStart) < 15000) {
-                        await abortableSleep(350);
-                        if (abortRequested || !autoFarmActive) return;
+                    let revealedNewQuestion = false;
+                    while (!abortRequested && autoFarmActive && (Date.now() - unlockStart) < waitCapMs) {
+                        if (hasGlobalKillSince(autoFarmStartedAt)) {
+                            executeLocalHardStop('Stopped: API limit');
+                            return;
+                        }
+                        if (getSurveyIdentityKey() !== currentLoopSurveyKey) break;
+                        heartbeatActiveTabLock('survey');
+                        stampAutoFarmHandoff();
+
                         postRoots = collectDocumentRoots();
                         nextBtn = findNextOrSubmitButton(postRoots);
                         if (nextBtn) break;
+
+                        const liveBlocks = findAllQuestionBlocksOnPage(postRoots);
+                        if (liveBlocks.some(b => !isBlockAnswered(b))) {
+                            revealedNewQuestion = true;
+                            break;
+                        }
+
+                        const liveVideo = findVideoGateOnPage(postRoots);
+                        if (liveVideo && !startedVideoTargets.has(liveVideo.container)) {
+                            await ensureVideoPlaybackStarted(liveVideo);
+                            if (abortRequested || !autoFarmActive) return;
+                        }
+
+                        const remSec = Math.max(1, Math.ceil((waitCapMs - (Date.now() - unlockStart)) / 1000));
+                        updateHUD(timedDelayMs > 0 ? `Waiting for Next (~${remSec}s)...` : 'Waiting for Next...', 'farming');
+                        await abortableSleep(500);
                     }
+                    if (abortRequested || !autoFarmActive) return;
+                    if (getSurveyIdentityKey() !== currentLoopSurveyKey || revealedNewQuestion) continue;
+                    postRoots = collectDocumentRoots();
                     postBlocks = findAllQuestionBlocksOnPage(postRoots);
+                    nextBtn = findNextOrSubmitButton(postRoots);
                 }
 
                 // If nothing to solve and no Next button, check for screenout/failure, end screen, or brief SPA loading state
@@ -7495,7 +7613,7 @@ RULES:
         if (isOnWelcomePage() || isOfferWallPage(roots)) return { uncertain: false, reason: '' };
         if (detectBlockingCaptcha(roots, allBlocks.length > 0)) return { uncertain: false, reason: '' };
         if (detectEndOfSurveyPage(roots) || detectSurveyFailureEndPage(roots)) return { uncertain: false, reason: '' };
-        if (allBlocks.length === 0 && !findNextOrSubmitButton(roots) && findVideoGateOnPage(roots)) {
+        if (allBlocks.length === 0 && !findNextOrSubmitButton(roots) && (findVideoGateOnPage(roots) || detectTimedNextDelayMs(roots) > 0)) {
             return { uncertain: false, reason: '' };
         }
 
