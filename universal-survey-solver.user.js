@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.53
+// @version      1.1.54
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -14,6 +14,7 @@
 // @grant        GM_setValue
 // @grant        GM_addValueChangeListener
 // @grant        GM_openInTab
+// @grant        window.close
 // @grant        GM_registerMenuCommand
 // @grant        GM_download
 // @grant        unsafeWindow
@@ -45,7 +46,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.53';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.54';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -842,9 +843,40 @@
         gmSet(GM_KEY_TRUE_AUTO, Boolean(enabled));
     }
 
+    function detectAyetScreenoutPage(cachedRoots = null) {
+        try {
+            const roots = cachedRoots || collectDocumentRoots();
+            const hasFailureStatus = queryAllInRoots(
+                roots,
+                '[class*="SurveyFailureStatus_container"], [class*="SurveyFailureStatus_"]'
+            ).some(el => isElementVisible(el));
+            if (hasFailureStatus) return true;
+
+            const isAyetHost = /(?:^|\.)ayet(?:studios)?\./i.test(location.hostname);
+            const hasAyetBrand = isAyetHost || queryAllInRoots(
+                roots,
+                'img[alt*="ayetstudios" i], [class*="AyetLogo" i]'
+            ).length > 0;
+            if (!hasAyetBrand) return false;
+
+            const hasAyetSurveyWall = queryAllInRoots(
+                roots,
+                '[class*="SurveyGrid_surveyContainer"], [class*="SurveyCard_container"], [class*="SurveyCard_startButton"]'
+            ).some(el => isElementVisible(el));
+            if (hasAyetSurveyWall) return true;
+
+            const bodyText = (document.body?.innerText || '').slice(0, 3000);
+            if (/\b(wasn'?t\s+a\s+match\s+for\s+your\s+profile|not\s+a\s+match\s+for\s+(?:this\s+survey|your\s+profile)|you'?ve\s+earned\s+a\s+bonus|for\s+your\s+effort,\s+you\s+earned|screened\s+out|disqualified|quota\s+full|choose\s+a\s+survey\s+to\s+earn)\b/i.test(bodyText)) {
+                return true;
+            }
+        } catch (e) {}
+        return false;
+    }
+
     function isOfferWallPage(roots = null) {
         try {
             const docRoots = roots || [document];
+            if (detectAyetScreenoutPage(docRoots)) return false;
             const isFeedbackModal = queryAllInRoots(docRoots, '[data-test-id="ps-feedback-comment"], [data-testid="ps-feedback-comment"]')
                 .some(el => isElementVisible(el));
             const hasQualificationFlow = !isFeedbackModal && queryAllInRoots(
@@ -1273,9 +1305,9 @@
     }
     initGlobalKillListener();
 
-    function returnToWallForTrueAuto(reason = 'Survey failed', msgType = 'error') {
-        const shouldReturnToWall = isTrueAutoEnabled() && !isOfferWallPage();
-        triggerAbort(shouldReturnToWall ? `True Auto (${reason}) -> gain.gg` : `Paused: ${reason}`, msgType);
+    function returnToWallForTrueAuto(reason = 'Survey failed', msgType = 'error', opts = {}) {
+        const shouldReturnToWall = isTrueAutoEnabled() && (opts.force || !isOfferWallPage());
+        triggerAbort(shouldReturnToWall ? `True Auto (${reason}) -> gain.gg` : `Stopped: ${reason}`, msgType);
         if (!shouldReturnToWall) return false;
         try {
             stampAutoFarmHandoff(false, true, { trueAutoReturn: true, reason: String(reason || 'failed') });
@@ -1284,6 +1316,11 @@
                 GM_openInTab(dashboardUrl, { active: true, insert: true, setParent: false });
             } else {
                 window.open(dashboardUrl, '_blank');
+            }
+            if (opts.closeTab) {
+                setTimeout(() => {
+                    try { window.close(); } catch (e) {}
+                }, 250);
             }
             return true;
         } catch (e) {
@@ -2275,6 +2312,7 @@
     function detectSurveyFailureEndPage(cachedRoots = null) {
         try {
             const roots = cachedRoots || collectDocumentRoots();
+            if (detectAyetScreenoutPage(roots)) return true;
             if (findNextOrSubmitButton(roots)) return false;
             const hasActiveInputs = queryAllInRoots(
                 roots,
@@ -2284,7 +2322,7 @@
         } catch (e) {}
 
         const bodyText = (document.body?.innerText || '').slice(0, 3000);
-        return /\b(unfortunately[,\s]+you (?:did not|do not) qualify|not a match for this survey|screened out|disqualified|quota full|survey (?:is )?(?:closed|full|no longer available|expired|ended)|already (?:taken|completed) this survey|not eligible for this survey|sorry[,\s]+(?:you (?:do not|did not) qualify|this survey is (?:closed|full|no longer available))|something went wrong|unable to continue this survey)\b/i.test(bodyText);
+        return /\b(unfortunately[,\s]+you (?:did not|do not) qualify|(?:wasn'?t|not) a match for (?:this survey|this study|your profile)|study wasn'?t a match|screened out|disqualified|quota full|survey (?:is )?(?:closed|full|no longer available|expired|ended)|already (?:taken|completed) this survey|not eligible for this survey|sorry[,\s]+(?:you (?:do not|did not) qualify|this survey is (?:closed|full|no longer available))|something went wrong|unable to continue this survey)\b/i.test(bodyText);
     }
 
     function getPageSignature(roots, blocks) {
@@ -2637,6 +2675,14 @@
                 // Refresh cross-origin handoff token while active and inspect page blocks
                 stampAutoFarmHandoff();
                 const roots = collectDocumentRoots();
+
+                // AyeT Studios screenout / post-screenout wall: never True Auto a survey underneath; close tab & return to gain.gg/surveys
+                if (detectAyetScreenoutPage(roots)) {
+                    clearSessionMemory();
+                    writeReloadStuckState('', 0);
+                    returnToWallForTrueAuto('ayet screenout', 'info', { force: true, closeTab: true });
+                    return;
+                }
 
                 // Dismiss blocking PrimeEarn feedback modal ("What happened?") when visible on return
                 const feedbackModalOpen = queryAllInRoots(roots, '[data-test-id="ps_feedback_modal"], [data-testid="ps_feedback_modal"]')
@@ -7610,7 +7656,7 @@ RULES:
     }
 
     function assessDetectionUncertainty(roots, allBlocks) {
-        if (isOnWelcomePage() || isOfferWallPage(roots)) return { uncertain: false, reason: '' };
+        if (isOnWelcomePage() || isOfferWallPage(roots) || detectAyetScreenoutPage(roots)) return { uncertain: false, reason: '' };
         if (detectBlockingCaptcha(roots, allBlocks.length > 0)) return { uncertain: false, reason: '' };
         if (detectEndOfSurveyPage(roots) || detectSurveyFailureEndPage(roots)) return { uncertain: false, reason: '' };
         if (allBlocks.length === 0 && !findNextOrSubmitButton(roots) && (findVideoGateOnPage(roots) || detectTimedNextDelayMs(roots) > 0)) {
