@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.54
+// @version      1.1.55
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -46,7 +46,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.54';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.55';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -2785,7 +2785,10 @@
                     const blocks = progressivePass === 0 ? initialBlocks : findAllQuestionBlocksOnPage(passRoots);
                     const unanswered = blocks.filter(b => !isBlockAnswered(b));
 
-                    if (unanswered.length === 0) break;
+                    if (unanswered.length === 0) {
+                        const preNextUncertainty = progressivePass === 0 ? assessDetectionUncertainty(passRoots, blocks) : null;
+                        if (!preNextUncertainty || !preNextUncertainty.uncertain) break;
+                    }
 
                     const passSig = `${getPageSignature(passRoots, blocks)}|u:${unanswered.map(b => (b.prompt || '').slice(-80)).join('^').slice(0, 160)}`;
                     if (passSig === lastProgressiveSig) {
@@ -3156,9 +3159,32 @@
                     return;
                 }
 
-                // Guard against infinite retry loops on validation-blocked pages (persists across full page reloads)
+                // Never spam Next when a visible validation error is on the page and standard rules solved nothing
                 const sigBeforeClick = getPageSignature(postRoots, postBlocks);
-                const maxSameSigAttempts = stillUnanswered.length > 0 ? 2 : 3;
+                const hasBlockingValidationAlert = !solvedAnyOnPage && !aiHandledOnPage && Boolean(
+                    queryAllInRoots(postRoots, '[role="alert"], .survey-error, .question-error, .hasError, .invalid-feedback, [aria-invalid="true"]')
+                        .find(el => isElementVisible(el) && !isHudElement(el) && !isHiddenOrPromptInjectionElement(el) && ((el.innerText || '').trim().length > 4 || el.getAttribute('aria-invalid') === 'true'))
+                );
+                if (hasBlockingValidationAlert) {
+                    const rescued = await attemptLastResortAiNavigation('validation_error_before_next', postRoots, postBlocks, sigBeforeClick);
+                    if (abortRequested || !autoFarmActive) return;
+                    if (rescued) {
+                        lastStuckSignature = '';
+                        sameSignatureClicks = 0;
+                        writeReloadStuckState('', 0);
+                        continue;
+                    }
+                    writeReloadStuckState('', 0);
+                    if (isTrueAutoEnabled() && !isOfferWallPage(postRoots)) {
+                        returnToWallForTrueAuto('validation error', 'error');
+                    } else {
+                        triggerAbort('Paused: validation error', 'error');
+                    }
+                    return;
+                }
+
+                // Guard against infinite retry loops on validation-blocked pages (persists across full page reloads)
+                const maxSameSigAttempts = (stillUnanswered.length > 0 || postBlocks.length === 0) ? 2 : 3;
                 if (!solvedAnyOnPage && sigBeforeClick === lastStuckSignature) {
                     sameSignatureClicks++;
                     if (sameSignatureClicks >= maxSameSigAttempts) {
@@ -3827,6 +3853,19 @@
         return null;
     }
 
+    function isNoAnswerOptOutToggle(t) {
+        if (!t) return false;
+        const sig = `${t.id || ''} ${t.name || ''} ${typeof t.className === 'string' ? t.className : ''}`;
+        if (t.classList?.contains('no-answer') || t.classList?.contains('exclusive')) return true;
+        if (/(?:^|[\s_.-])(?:v2_na|na|dk|dontknow|no[-_]?answer|opt[-_]?out|none[-_]?of)(?:$|[\s_.-])/i.test(sig)) return true;
+        const lbl = findLabelForInput(t);
+        const lblText = (lbl?.innerText || t.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+        if (/^(?:i\s+don'?t\s+(?:know|live|have|use|own|recall|remember)|prefer\s+not\s+to|not\s+applicable|n\/a|none\s+of\s+the\s+above|decline\s+to|no\s+answer|skip\b)/i.test(lblText)) {
+            return true;
+        }
+        return false;
+    }
+
     function isSpecifyInput(inp) {
         if (!inp) return false;
         const idName = `${inp.id || ''} ${inp.name || ''} ${typeof inp.className === 'string' ? inp.className : ''}`;
@@ -3834,16 +3873,33 @@
             return true;
         }
 
-        // 1. Structural check: walk up to 4 ancestor wrappers; if any wrapper contains EXACTLY 1 visible choice toggle,
+        // If aria-labelledby explicitly points to a primary question heading (e.g. Decipher #question_text_D3), it is NOT a specify box
+        const labelledByIds = (inp.getAttribute('aria-labelledby') || '').trim().split(/\s+/).filter(Boolean);
+        if (labelledByIds.length > 0) {
+            const root = inp.getRootNode ? inp.getRootNode() : document;
+            for (const lid of labelledByIds) {
+                const ref = (root.getElementById ? root.getElementById(lid) : null) || document.getElementById(lid);
+                if (ref && ref.matches('h1, h2, h3, h4, legend, .question-text, .QuestionText, [role="heading"]')) {
+                    return false;
+                }
+            }
+        }
+
+        // 1. Structural check: walk up to 4 ancestor wrappers (stopping before question/list containers);
+        //    if a single choice-row wrapper contains EXACTLY 1 non-opt-out visible choice toggle,
         //    this text box is a companion "Other / Specify" field belonging to that single choice row.
         const toggleSelector = 'input[type="radio"], input[type="checkbox"], [role="radio"], [role="checkbox"]';
         const getChoiceToggles = (scope) => Array.from(scope.querySelectorAll(toggleSelector)).filter(t => {
             if (!isElementVisible(t)) return false;
+            if (isNoAnswerOptOutToggle(t)) return false;
             const sig = `${t.id || ''} ${t.name || ''} ${typeof t.className === 'string' ? t.className : ''}`;
             return !/(?:^|[\s_-])(?:next|prev|back|nextbtn|prevbtn)(?:$|[\s_-])/i.test(sig);
         });
         let anc = inp.parentElement;
         for (let depth = 0; depth < 4 && anc && anc !== document.body; depth++) {
+            if (anc.matches('.answers, .answers-list, .question, .QuestionOuter, .QuestionBody, .cf-question, .cm-question, fieldset, form, [role="group"], [role="radiogroup"], table, tbody, ul, ol')) {
+                break;
+            }
             const toggles = getChoiceToggles(anc);
             if (toggles.length === 1) {
                 return true;
@@ -5079,7 +5135,14 @@
         if (isTextLikeControl && targetEl.hasAttribute('aria-labelledby')) {
             const directLabelled = getAriaLabelledByText(targetEl);
             if (directLabelled.length >= 4 && !isPromptInjectionText(directLabelled)) {
-                return directLabelled;
+                const qWrap = targetEl.closest('.question, .QuestionOuter, .cf-question, .cm-question, fieldset');
+                const instrEl = qWrap ? qWrap.querySelector('.instruction-text, .question-instruction, .cf-question__instruction') : null;
+                const instrTxt = (instrEl && isElementVisible(instrEl) && !isHiddenOrPromptInjectionElement(instrEl))
+                    ? (instrEl.innerText || '').replace(/\s+/g, ' ').trim()
+                    : '';
+                return (instrTxt && !directLabelled.includes(instrTxt))
+                    ? `${directLabelled}\n${instrTxt}`
+                    : directLabelled;
             }
         }
 
@@ -7666,12 +7729,34 @@ RULES:
         const nextBtn = findNextOrSubmitButton(roots);
         const disabledNextBtn = !nextBtn ? findNextOrSubmitButton(roots, true) : null;
 
-        // 1. Zero detected blocks, yet custom interactive widgets or a disabled Next button are present
+        // 1. Zero detected blocks, yet validation errors, unrecognized form inputs, or custom interactive widgets are present
         if (allBlocks.length === 0) {
+            const visibleZeroBlockAlert = queryAllInRoots(roots, '[role="alert"], .survey-error, .question-error, .hasError, .invalid-feedback, [aria-invalid="true"]')
+                .find(el => isElementVisible(el) && !isHudElement(el) && !isHiddenOrPromptInjectionElement(el) && ((el.innerText || '').trim().length > 4 || el.getAttribute('aria-invalid') === 'true'));
+            if (visibleZeroBlockAlert) {
+                return { uncertain: true, reason: 'no_blocks_validation_error' };
+            }
+
+            const unrecognizedInput = queryAllInRoots(
+                roots,
+                'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="image"]):not([type="file"]), textarea, select, [contenteditable="true"], [role="textbox"], [role="combobox"], [role="slider"], [role="spinbutton"]'
+            ).find(el => {
+                if (!isElementVisible(el) || isHudElement(el) || el.disabled || el.readOnly) return false;
+                if (isSearchOrFilterInput(el) || isUtilityOrLanguageSelect(el) || isHoneypotOrHiddenInput(el) || isVideoTelemetryInput(el) || isChatOrMessagingInput(el)) return false;
+                if (el.closest('header, nav, footer, [role="banner"], [role="navigation"], [role="contentinfo"]')) return false;
+                return true;
+            });
+            if (unrecognizedInput) {
+                return { uncertain: true, reason: 'no_blocks_unrecognized_input' };
+            }
+
             const candidates = collectLastResortCandidates(roots);
             const nonNavCandidates = candidates.filter(c => c.el !== nextBtn && c.el !== disabledNextBtn && !c.isNavButton);
             if (nonNavCandidates.length >= 2 || (disabledNextBtn && nonNavCandidates.length >= 1)) {
                 return { uncertain: true, reason: 'no_blocks_interactive_present' };
+            }
+            if (nonNavCandidates.length >= 1 && queryAllInRoots(roots, '.question, .question-text, .QuestionText, .answers').some(el => isElementVisible(el))) {
+                return { uncertain: true, reason: 'no_blocks_question_present' };
             }
             return { uncertain: false, reason: '' };
         }
