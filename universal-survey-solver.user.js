@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.51
+// @version      1.1.52
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -45,7 +45,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.51';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.52';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -254,12 +254,44 @@
         } catch (e) {}
     }
 
+    const MONTH_NAMES_FULL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+    function parseDobParts(dobStr) {
+        const m = String(dobStr || '').trim().match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+        if (!m) return null;
+        const year = parseInt(m[1], 10);
+        const month = parseInt(m[2], 10);
+        const day = parseInt(m[3], 10);
+        if (year < 1900 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) return null;
+        const iso = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+        return { year, month, day, iso };
+    }
+
+    function computeAgeFromDob(dobStr) {
+        const parts = parseDobParts(dobStr);
+        if (!parts) return null;
+        const now = new Date();
+        let age = now.getFullYear() - parts.year;
+        const curMo = now.getMonth() + 1;
+        const curDay = now.getDate();
+        if (curMo < parts.month || (curMo === parts.month && curDay < parts.day)) age--;
+        return (age >= 0 && age <= 120) ? age : null;
+    }
+
     function normalizePersonaProfile(raw) {
         const src = (raw && typeof raw === 'object') ? raw : {};
-        const fields = ['name', 'email', 'age', 'gender', 'zip', 'location', 'job', 'income', 'household', 'politics', 'notes'];
+        const fields = ['name', 'email', 'dob', 'age', 'gender', 'zip', 'location', 'job', 'income', 'household', 'politics', 'notes'];
         const out = {};
         for (const k of fields) {
             out[k] = String(src[k] || '').replace(/\s+/g, ' ').trim().slice(0, 140);
+        }
+        const parsedDob = parseDobParts(out.dob);
+        if (parsedDob) {
+            out.dob = parsedDob.iso;
+            const exactAge = computeAgeFromDob(out.dob);
+            if (exactAge !== null) out.age = String(exactAge);
+        } else {
+            out.dob = '';
         }
         return out;
     }
@@ -279,7 +311,15 @@
         if (!p || typeof p !== 'object') return '';
         const parts = [];
         if (p.name) parts.push(p.name);
-        if (p.age) parts.push(`${p.age}yo`);
+        const parsedDob = parseDobParts(p.dob);
+        if (parsedDob) {
+            const exactAge = computeAgeFromDob(parsedDob.iso);
+            const monthName = MONTH_NAMES_FULL[parsedDob.month - 1];
+            const ageTag = exactAge !== null ? `, exact age ${exactAge}` : '';
+            parts.push(`DOB ${parsedDob.iso} (${monthName} ${parsedDob.day}, ${parsedDob.year}${ageTag})`);
+        } else if (p.age) {
+            parts.push(`${p.age}yo`);
+        }
         if (p.gender) parts.push(p.gender);
         if (p.zip || p.location) parts.push([p.zip, p.location].filter(Boolean).join(' '));
         if (p.job) parts.push(p.job);
@@ -6226,7 +6266,7 @@ Output strictly a JSON object formatted as: {"counts": [count0, count1, count2]}
 
             const personaPrefix = buildConsistencySystemPrefix();
             if (mode === 'DATE_INPUT') {
-                systemInstruction = `${personaPrefix}Output ONLY a valid ISO date formatted strictly as YYYY-MM-DD (e.g. 1990-06-15). No words.`;
+                systemInstruction = `${personaPrefix}Output ONLY a valid ISO date formatted strictly as YYYY-MM-DD (e.g. 1990-06-15). If asking for date of birth / birthday, use your exact persona DOB. No words.`;
                 maxTokens = 30;
                 temp = 0.1;
             } else if (mode === 'EMAIL_INPUT') {
@@ -6328,15 +6368,21 @@ RULES:
         let res = text.trim().replace(/^["']|["']$/g, '');
 
         if (mode === 'DATE_INPUT') {
+            const fallbackIso = parseDobParts(getSavedPersonaProfile().dob)?.iso || '1990-06-15';
             if (constraints.ddMmYyyy) {
                 const dmy = res.match(/\b(\d{2}\/\d{2}\/\d{4})\b/);
                 if (dmy) return dmy[1];
-                const iso = res.match(/\b(\d{4})-(\d{2})-(\d{2})\b/);
-                if (iso) return `${iso[3]}/${iso[2]}/${iso[1]}`;
-                return '15/06/1990';
+                const iso = res.match(/\b(\d{4})-(\d{2})-(\d{2})\b/) || fallbackIso.match(/(\d{4})-(\d{2})-(\d{2})/);
+                return iso ? `${iso[3]}/${iso[2]}/${iso[1]}` : '15/06/1990';
+            }
+            if (constraints.mmDdYyyy) {
+                const mdy = res.match(/\b(\d{2}\/\d{2}\/\d{4})\b/);
+                if (mdy) return mdy[1];
+                const iso = res.match(/\b(\d{4})-(\d{2})-(\d{2})\b/) || fallbackIso.match(/(\d{4})-(\d{2})-(\d{2})/);
+                return iso ? `${iso[2]}/${iso[3]}/${iso[1]}` : '06/15/1990';
             }
             const isoMatch = res.match(/\d{4}-\d{2}-\d{2}/);
-            return isoMatch ? isoMatch[0] : '1990-06-15';
+            return isoMatch ? isoMatch[0] : fallbackIso;
         }
 
         if (mode === 'NUMERIC_SINGLE' || mode === 'NUMERIC_SCALE') {
@@ -6500,13 +6546,14 @@ RULES:
         const maxVal = rawMaxVal !== null && rawMaxVal !== '' && !isNaN(Number(rawMaxVal)) ? Number(rawMaxVal) : null;
         const isFiveDigitZip = /\b(5-digit|five-digit|zip\s*code|postal\s*code)\b/i.test(scanText);
         const ddMmYyyy = /\bdd\/mm\/yyyy\b/i.test(scanText);
+        const mmDdYyyy = !ddMmYyyy && /\bmm\/dd\/yyyy\b/i.test(scanText);
         const isTextarea = target.tagName === 'TEXTAREA';
         const inputSize = !isTextarea ? (parseInt(target.getAttribute('size'), 10) || 0) : 0;
         const textareaRows = isTextarea ? (parseInt(target.getAttribute('rows'), 10) || 0) : 0;
         let inputWidthPx = 0;
         try { inputWidthPx = Math.round(target.getBoundingClientRect().width || 0); } catch (e) {}
 
-        return { minChars, maxChars, minWords, maxWords, minVal, maxVal, isFiveDigitZip, ddMmYyyy, isTextarea, inputSize, textareaRows, inputWidthPx };
+        return { minChars, maxChars, minWords, maxWords, minVal, maxVal, isFiveDigitZip, ddMmYyyy, mmDdYyyy, isTextarea, inputSize, textareaRows, inputWidthPx };
     }
 
     function calculateTypingDelay(char, prevChar) {
