@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.50
+// @version      1.1.51
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -45,7 +45,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.50';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.51';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -1639,6 +1639,262 @@
         }
     }
 
+    function initAiStudioRateLimitBox() {
+        const BOX_ID = 'gt-aistudio-inline-quota-box';
+        let boxEl = null;
+
+        function parseMetric(raw) {
+            if (!raw) return null;
+            const m = raw.replace(/,/g, '').match(/([\d.]+)\s*([KM])?\s*\/\s*([\d.]+)\s*([KM])?/i);
+            if (!m) return null;
+            const mult = (u) => (!u ? 1 : u.toUpperCase() === 'K' ? 1000 : 1000000);
+            const used = parseFloat(m[1]) * mult(m[2]);
+            const max = parseFloat(m[3]) * mult(m[4]);
+            if (!max || isNaN(used) || isNaN(max)) return null;
+            return { used, max };
+        }
+
+        function fmtNum(n) {
+            if (n >= 10000) return (n / 1000).toFixed(1).replace(/\.0$/, '') + 'K';
+            return Math.round(n).toLocaleString();
+        }
+
+        function getLocalDailyResetString() {
+            const now = new Date();
+            // Midnight Pacific Time converted directly to your local clock
+            const ptParts = new Intl.DateTimeFormat('en-US', {
+                timeZone: 'America/Los_Angeles',
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit'
+            }).formatToParts(now);
+
+            const getPart = (type) => ptParts.find(p => p.type === type)?.value;
+            const ptMidnightUtcGuess = new Date(`${getPart('year')}-${getPart('month')}-${getPart('day')}T08:00:00Z`);
+            // Adjust for PDT (UTC-7) vs PST (UTC-8)
+            const ptHourAtGuess = Number(new Intl.DateTimeFormat('en-US', {
+                timeZone: 'America/Los_Angeles',
+                hour: 'numeric',
+                hour12: false
+            }).format(ptMidnightUtcGuess));
+            const nextPtMidnight = new Date(ptMidnightUtcGuess.getTime() + (24 - (ptHourAtGuess % 24)) * 3600000);
+            if (nextPtMidnight <= now) nextPtMidnight.setTime(nextPtMidnight.getTime() + 86400000);
+
+            const timeStr = nextPtMidnight.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+            const diffMs = Math.max(0, nextPtMidnight - now);
+            const hrs = Math.floor(diffMs / 3600000);
+            const mins = Math.floor((diffMs % 3600000) / 60000);
+            return `Resets at ${timeStr} (in ${hrs}h ${mins}m)`;
+        }
+
+        function scrapeModels() {
+            const table = document.querySelector('mat-table, table, [role="table"]');
+            if (!table) return [];
+
+            const headerRow = table.querySelector('mat-header-row, thead tr, [role="row"]');
+            const headerCells = headerRow
+                ? Array.from(headerRow.querySelectorAll('mat-header-cell, th, [role="columnheader"]'))
+                : [];
+
+            let idxModel = -1, idxRpm = -1, idxTpm = -1, idxRpd = -1;
+            headerCells.forEach((hc, i) => {
+                const label = (hc.innerText || hc.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
+                if (label.startsWith('MODEL')) idxModel = i;
+                else if (label.startsWith('RPM')) idxRpm = i;
+                else if (label.startsWith('TPM')) idxTpm = i;
+                else if (label.startsWith('RPD')) idxRpd = i;
+            });
+
+            const rows = Array.from(table.querySelectorAll('mat-row, tbody tr, [role="row"]'));
+            const results = [];
+
+            for (const row of rows) {
+                const cells = Array.from(row.querySelectorAll('mat-cell, td, [role="cell"]'));
+                if (cells.length < 4) continue;
+
+                let name = '';
+                if (idxModel !== -1 && cells[idxModel]) {
+                    const clone = cells[idxModel].cloneNode(true);
+                    clone.querySelectorAll('mat-icon, .material-icons, .material-symbols-outlined, svg').forEach(ic => ic.remove());
+                    name = (clone.innerText || clone.textContent || '').replace(/\s+/g, ' ').trim();
+                } else {
+                    for (const c of cells) {
+                        const clone = c.cloneNode(true);
+                        clone.querySelectorAll('mat-icon, .material-icons, .material-symbols-outlined, svg').forEach(ic => ic.remove());
+                        const txt = (clone.innerText || clone.textContent || '').replace(/\s+/g, ' ').trim();
+                        if (/^(gemma|gemini|genie|imagen|veo|embedding)/i.test(txt)) {
+                            name = txt;
+                            break;
+                        }
+                    }
+                }
+                if (!name || /^(model|tools|default|error|check)$/i.test(name)) continue;
+
+                let rpm = idxRpm !== -1 ? parseMetric(cells[idxRpm]?.textContent || '') : null;
+                let tpm = idxTpm !== -1 ? parseMetric(cells[idxTpm]?.textContent || '') : null;
+                let rpd = idxRpd !== -1 ? parseMetric(cells[idxRpd]?.textContent || '') : null;
+
+                if (!rpm && !tpm && !rpd) {
+                    const parsed = cells.map(c => parseMetric(c.textContent || '')).filter(Boolean);
+                    [rpm, tpm, rpd] = parsed;
+                }
+
+                if (!rpm && !tpm && !rpd) continue;
+                const hasActivity = (rpm && rpm.used > 0) || (tpm && tpm.used > 0) || (rpd && rpd.used > 0);
+                const isPrimary = /gemma 4 26b|gemma 4 31b|gemini 3\.5 flash lite/i.test(name);
+                if (!hasActivity && !isPrimary) continue;
+
+                results.push({ name, rpm, tpm, rpd });
+            }
+            return results;
+        }
+
+        function el(tag, styles, text) {
+            const node = document.createElement(tag);
+            if (styles) Object.assign(node.style, styles);
+            if (text !== undefined) node.textContent = text;
+            return node;
+        }
+
+        function findAnchorElement() {
+            const headings = Array.from(document.querySelectorAll('h1, h2, h3, h4, div, span'));
+            for (const h of headings) {
+                if (h.children.length > 3) continue;
+                const txt = (h.textContent || '').trim();
+                if (/^Rate limits by model$/i.test(txt)) {
+                    return h.closest('section, div') || h;
+                }
+            }
+            const table = document.querySelector('mat-table, table, [role="table"]');
+            return table ? table.parentElement : null;
+        }
+
+        function mountInlineBox() {
+            if (boxEl && document.body.contains(boxEl)) return boxEl;
+            const anchor = findAnchorElement();
+            if (!anchor || !anchor.parentElement) return null;
+
+            boxEl = el('div', {
+                display: 'block',
+                width: '100%',
+                boxSizing: 'border-box',
+                margin: '12px 0 18px 0',
+                padding: '14px 16px',
+                borderRadius: '12px',
+                background: '#1e1f22',
+                border: '1px solid rgba(255, 255, 255, 0.12)',
+                color: '#e3e3e3',
+                fontFamily: 'Google Sans, Roboto, -apple-system, sans-serif',
+                fontSize: '12.5px'
+            });
+            boxEl.id = BOX_ID;
+            anchor.parentElement.insertBefore(boxEl, anchor);
+            return boxEl;
+        }
+
+        function render() {
+            if (!location.pathname.includes('/rate-limit')) {
+                if (boxEl) boxEl.style.display = 'none';
+                return;
+            }
+
+            const box = mountInlineBox();
+            if (!box) return;
+            box.style.display = 'block';
+
+            const models = scrapeModels();
+            const resetText = getLocalDailyResetString();
+
+            box.replaceChildren();
+
+            const topRow = el('div', {
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: '8px',
+                marginBottom: '12px'
+            });
+
+            topRow.append(
+                el('span', { fontWeight: '600', color: '#fff', fontSize: '14px' }, 'Survey Solver: Simplified Rate Limit'),
+                el('span', { color: '#9aa0a6', fontSize: '12px' }, `No hourly or weekly cap • ${resetText}`)
+            );
+            box.appendChild(topRow);
+
+            if (!models.length) {
+                box.appendChild(el('div', { color: '#9aa0a6', fontSize: '12px' }, 'Reading rate limit table...'));
+                return;
+            }
+
+            const grid = el('div', {
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))',
+                gap: '10px'
+            });
+
+            for (const m of models) {
+                const rpdMax = m.rpd ? m.rpd.max : 0;
+                const rpdUsed = m.rpd ? m.rpd.used : 0;
+                const rpdLeft = Math.max(0, rpdMax - rpdUsed);
+                const pctUsed = rpdMax > 0 ? Math.min(100, Math.round((rpdUsed / rpdMax) * 100)) : 0;
+                const barColor = pctUsed >= 85 ? '#f28b82' : (pctUsed >= 60 ? '#fdd663' : '#e8eaed');
+
+                const card = el('div', {
+                    background: 'rgba(255, 255, 255, 0.04)',
+                    border: '1px solid rgba(255, 255, 255, 0.08)',
+                    borderRadius: '10px',
+                    padding: '11px 13px'
+                });
+
+                const head = el('div', {
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'baseline',
+                    marginBottom: '7px'
+                });
+                head.append(
+                    el('span', { fontWeight: '600', color: '#fff', fontSize: '13px' }, m.name),
+                    el('span', { fontWeight: '600', color: '#e8eaed', fontSize: '12px' }, `${pctUsed}% used`)
+                );
+
+                const track = el('div', {
+                    height: '6px',
+                    background: 'rgba(255, 255, 255, 0.12)',
+                    borderRadius: '99px',
+                    overflow: 'hidden',
+                    marginBottom: '8px'
+                });
+                track.appendChild(el('div', {
+                    height: '100%',
+                    width: `${pctUsed}%`,
+                    background: barColor,
+                    borderRadius: '99px',
+                    transition: 'width 0.25s ease'
+                }));
+
+                const sub = el('div', {
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    fontSize: '11.5px',
+                    color: '#9aa0a6'
+                });
+                sub.append(
+                    el('span', null, `${fmtNum(rpdLeft)} / ${fmtNum(rpdMax)} prompts left today`),
+                    el('span', null, `Speed limit: ${m.rpm ? m.rpm.max : '?'}/min • ${m.tpm ? fmtNum(m.tpm.max) : '?'} tok/min`)
+                );
+
+                card.append(head, track, sub);
+                grid.appendChild(card);
+            }
+
+            box.appendChild(grid);
+        }
+
+        setInterval(render, 1000);
+        render();
+    }
+
     let subFrameActivated = !isSubFrame;
 
     if (!isSubFrame) {
@@ -1648,6 +1904,11 @@
         if (isOnWelcomePage()) {
             initWelcomePageBridge();
             checkForScriptUpdate(false);
+            return;
+        }
+
+        if (location.hostname === 'aistudio.google.com') {
+            initAiStudioRateLimitBox();
             return;
         }
 
