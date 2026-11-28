@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.43
+// @version      1.1.44
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -44,7 +44,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.43';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.44';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -6499,6 +6499,7 @@ RULES:
     }
 
     function exportSelfHealLogFile(notifyIfEmpty = false) {
+        if (!isOnWelcomePage()) return;
         const logs = readSelfHealLogs();
         if (!logs.length) {
             if (notifyIfEmpty) updateHUD('No self-heal logs yet', 'info', 2500);
@@ -6542,15 +6543,12 @@ RULES:
         } catch (e) {}
     }
 
-    function saveSelfHealLogEntry(entry, downloadFile = false) {
+    function saveSelfHealLogEntry(entry) {
         try {
             const logs = readSelfHealLogs();
             logs.push(entry);
             gmSet(GM_KEY_SELF_HEAL_LOGS, JSON.stringify(logs.slice(-30)));
         } catch (e) {}
-        if (downloadFile) {
-            exportSelfHealLogFile(false);
-        }
     }
 
     function collectLastResortCandidates(roots) {
@@ -6697,7 +6695,7 @@ RULES:
                 parsedResponse: null,
                 actionsTaken: [],
                 outcome: 'error'
-            }, false);
+            });
             return false;
         }
 
@@ -6762,7 +6760,7 @@ RULES:
             parsedResponse: parsed,
             actionsTaken,
             outcome
-        }, outcome === 'advanced' || actionsTaken.length > 0);
+        });
 
         return outcome === 'advanced';
     }
