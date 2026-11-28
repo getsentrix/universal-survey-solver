@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.49
+// @version      1.1.50
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -12,6 +12,7 @@
 // @grant        GM_xmlhttpRequest
 // @grant        GM_getValue
 // @grant        GM_setValue
+// @grant        GM_addValueChangeListener
 // @grant        GM_openInTab
 // @grant        GM_registerMenuCommand
 // @grant        GM_download
@@ -44,7 +45,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.49';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.50';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -67,6 +68,7 @@
     const GM_KEY_VISIBLE_TAB = '__gt_visible_chrome_tab_v1';
     const GM_KEY_SELF_HEAL_LOGS = '__gt_self_heal_logs_v1';
     const GM_KEY_SELF_HEAL_TRY = '__gt_self_heal_try_v1';
+    const GM_KEY_GLOBAL_KILL = '__gt_global_kill_v1';
     const AF_STATE_TTL_MS = 25 * 60 * 1000;
     const AF_HANDOFF_TTL_MS = 120 * 1000;
     const ACTIVE_LOCK_TTL_MS = 12 * 1000;
@@ -545,6 +547,8 @@
     let autoFarmActive = false;
     let autoFarmLoopRunning = false;
     let lastSolveHadError = false;
+    let lastErrorWasApiLimit = false;
+    let autoFarmStartedAt = 0;
     let lastRandomPauseAt = 0;
 
     const activeXhrs = new Set();
@@ -1151,6 +1155,84 @@
         updateHUD(customMessage, msgType, 2500);
     }
 
+    function isApiRateLimitError(status, msg = '', errorStatus = '') {
+        if (status === 429) return true;
+        if (/RESOURCE_EXHAUSTED/i.test(String(errorStatus || ''))) return true;
+        return /\b(quota|rate\s*limit|too\s*many\s*requests|resource[_\s]*exhausted|exceeded\s+your\s+current\s+quota|limit\s+exceeded)\b/i.test(String(msg || ''));
+    }
+
+    function readGlobalKillTimestamp() {
+        try {
+            const raw = gmGet(GM_KEY_GLOBAL_KILL, '');
+            if (!raw) return 0;
+            const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+            return Number(parsed?.ts) || 0;
+        } catch (e) {
+            return 0;
+        }
+    }
+
+    function hasGlobalKillSince(sinceTs) {
+        if (!sinceTs) return false;
+        return readGlobalKillTimestamp() >= sinceTs;
+    }
+
+    function executeLocalHardStop(customMessage = 'Stopped: API limit') {
+        abortRequested = true;
+        autoFarmActive = false;
+        isProcessing = false;
+
+        for (const req of activeXhrs) {
+            try {
+                if (req && typeof req.abort === 'function') req.abort();
+            } catch (e) {}
+        }
+        activeXhrs.clear();
+
+        for (const wake of activeSleepResolvers) {
+            try { wake(); } catch (e) {}
+        }
+        activeSleepResolvers.clear();
+
+        syncGUIProcessingState();
+        if (hudElement || !isOnWelcomePage()) {
+            updateHUD(customMessage, 'error', 0);
+        }
+    }
+
+    function triggerGlobalApiLimitStop(reason = 'API limit reached') {
+        lastSolveHadError = true;
+        lastErrorWasApiLimit = true;
+        // Wipe ALL origins' Auto-Farm state & handoffs so no tab or redirect can continue
+        try { gmSet(GM_KEY_AF_STATE, '{}'); } catch (e) {}
+        clearAutoFarmHandoff();
+        releaseActiveTabLock(true);
+        try {
+            gmSet(GM_KEY_GLOBAL_KILL, JSON.stringify({
+                ts: Date.now(),
+                id: `${TAB_ID}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                fromTab: TAB_ID,
+                reason: String(reason || 'API limit reached')
+            }));
+        } catch (e) {}
+        executeLocalHardStop('Stopped: API limit');
+    }
+
+    function initGlobalKillListener() {
+        try {
+            if (typeof GM_addValueChangeListener === 'function') {
+                GM_addValueChangeListener(GM_KEY_GLOBAL_KILL, (name, oldVal, newVal, remote) => {
+                    if (!newVal) return;
+                    lastErrorWasApiLimit = true;
+                    if (autoFarmActive || isProcessing || activeXhrs.size > 0 || activeSleepResolvers.size > 0) {
+                        executeLocalHardStop('Stopped: API limit');
+                    }
+                });
+            }
+        } catch (e) {}
+    }
+    initGlobalKillListener();
+
     function returnToWallForTrueAuto(reason = 'Survey failed', msgType = 'error') {
         const shouldReturnToWall = isTrueAutoEnabled() && !isOfferWallPage();
         triggerAbort(shouldReturnToWall ? `True Auto (${reason}) -> gain.gg` : `Paused: ${reason}`, msgType);
@@ -1621,6 +1703,7 @@
         if (isProcessing) return;
         isProcessing = true;
         abortRequested = false;
+        lastErrorWasApiLimit = false;
         syncGUIProcessingState();
         try {
             await executeUniversalAction(false);
@@ -1650,6 +1733,8 @@
         }
         autoFarmActive = true;
         abortRequested = false;
+        lastErrorWasApiLimit = false;
+        autoFarmStartedAt = Date.now();
         claimActiveTabLock(isOfferWallPage() ? 'offerwall' : 'survey');
         writeAutoFarmFlag(true);
         stampAutoFarmHandoff(isOfferWallPage());
@@ -2127,6 +2212,10 @@
             let emptyIdleTicks = 0;
 
             while (autoFarmActive && !abortRequested) {
+                if (hasGlobalKillSince(autoFarmStartedAt)) {
+                    executeLocalHardStop('Stopped: API limit');
+                    return;
+                }
                 const onOfferWallNow = isOfferWallPage();
                 if (isOtherTabLockActive()) {
                     if (onOfferWallNow && isTrueAutoEnabled() && hasActiveSurveyLockElsewhere()) {
@@ -2219,6 +2308,10 @@
 
                         // Wait in standby while the opened survey tab is active/open; only resume if it closes & focus returns
                         while (autoFarmActive && !abortRequested && isOfferWallPage()) {
+                            if (hasGlobalKillSince(autoFarmStartedAt)) {
+                                executeLocalHardStop('Stopped: API limit');
+                                return;
+                            }
                             if (!isTrueAutoEnabled()) {
                                 triggerAbort('Stopped on survey list (True Auto off)', 'info');
                                 return;
@@ -2289,7 +2382,8 @@
                     if (abortRequested || !autoFarmActive) return;
 
                     if (res && res.hadError) {
-                        triggerAbort('Farm paused: API error', 'error');
+                        if (lastErrorWasApiLimit) return;
+                        triggerAbort('Stopped: API error', 'error');
                         return;
                     }
 
@@ -2354,7 +2448,8 @@
                     }
                     if (abortRequested || !autoFarmActive) return;
                     if (retryRes && retryRes.hadError) {
-                        triggerAbort('Farm paused: API error', 'error');
+                        if (lastErrorWasApiLimit) return;
+                        triggerAbort('Stopped: API error', 'error');
                         return;
                     }
                     if (retryRes && retryRes.solved > 0) solvedAnyOnPage = true;
@@ -5752,6 +5847,8 @@ Output strictly a JSON object formatted as: {"counts": [count0, count1, count2]}
         const modelQueue = [MODEL_NAME, ...FALLBACK_MODELS.filter(m => m && m !== MODEL_NAME)];
 
         return new Promise((resolve, reject) => {
+            let sawRateLimit = false;
+
             const tryModel = (modelIdx, remainingRetries) => {
                 if (abortRequested) {
                     reject(new Error('Aborted'));
@@ -5767,9 +5864,10 @@ Output strictly a JSON object formatted as: {"counts": [count0, count1, count2]}
                 const payload = buildPayloadForModel(body, currentModel);
 
                 let reqHandle = null;
-                const handleTransientFailure = async (errMsg) => {
+                const handleTransientFailure = async (errMsg, isRateLimit = false) => {
+                    if (isRateLimit) sawRateLimit = true;
                     if (abortRequested) return reject(new Error('Aborted'));
-                    if (remainingRetries > 0) {
+                    if (!isRateLimit && remainingRetries > 0) {
                         await abortableSleep(450);
                         if (abortRequested) return reject(new Error('Aborted'));
                         tryModel(modelIdx, remainingRetries - 1);
@@ -5780,6 +5878,9 @@ Output strictly a JSON object formatted as: {"counts": [count0, count1, count2]}
                         if (abortRequested) return reject(new Error('Aborted'));
                         tryModel(modelIdx + 1, retriesPerModel);
                         return;
+                    }
+                    if (sawRateLimit) {
+                        triggerGlobalApiLimitStop(errMsg);
                     }
                     reject(new Error(errMsg));
                 };
@@ -5792,14 +5893,18 @@ Output strictly a JSON object formatted as: {"counts": [count0, count1, count2]}
                     timeout: REQUEST_TIMEOUT_MS,
                     ontimeout: async () => {
                         activeXhrs.delete(reqHandle);
-                        await handleTransientFailure(`Timeout (${currentModel})`);
+                        await handleTransientFailure(`Timeout (${currentModel})`, false);
                     },
                     onload: async (res) => {
                         activeXhrs.delete(reqHandle);
                         if (abortRequested) return reject(new Error('Aborted'));
 
-                        if (res.status === 429 || res.status >= 500) {
-                            await handleTransientFailure(`HTTP ${res.status} (${currentModel})`);
+                        if (res.status === 429) {
+                            await handleTransientFailure(`HTTP 429 rate limit (${currentModel})`, true);
+                            return;
+                        }
+                        if (res.status >= 500) {
+                            await handleTransientFailure(`HTTP ${res.status} (${currentModel})`, false);
                             return;
                         }
 
@@ -5807,14 +5912,19 @@ Output strictly a JSON object formatted as: {"counts": [count0, count1, count2]}
                         try {
                             data = JSON.parse(res.responseText);
                         } catch (err) {
-                            await handleTransientFailure(`HTTP ${res.status} invalid JSON`);
+                            await handleTransientFailure(`HTTP ${res.status} invalid JSON`, false);
                             return;
                         }
 
                         if (data.error) {
                             const msg = data.error.message || `API Error (${res.status})`;
-                            if (/quota|rate|overloaded|unavailable|exhausted|high demand/i.test(msg)) {
-                                await handleTransientFailure(msg);
+                            const errStatus = data.error.status || '';
+                            if (isApiRateLimitError(res.status, msg, errStatus)) {
+                                await handleTransientFailure(msg, true);
+                                return;
+                            }
+                            if (/overloaded|unavailable|high demand/i.test(msg)) {
+                                await handleTransientFailure(msg, false);
                                 return;
                             }
                             // If a model rejects an argument (e.g. model-specific param), fail over cleanly before giving up
@@ -5829,7 +5939,7 @@ Output strictly a JSON object formatted as: {"counts": [count0, count1, count2]}
                     },
                     onerror: async () => {
                         activeXhrs.delete(reqHandle);
-                        await handleTransientFailure('Network error reaching Gemini API.');
+                        await handleTransientFailure('Network error reaching Gemini API.', false);
                     },
                     onabort: () => {
                         activeXhrs.delete(reqHandle);
