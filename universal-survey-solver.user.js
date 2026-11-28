@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.42
+// @version      1.1.43
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -44,7 +44,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.42';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.43';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -1709,9 +1709,11 @@
             }
         }
 
-        // 3. Image/text CAPTCHA & drag-and-drop bot-screener gates
-        const botScreenerEl = queryAllInRoots(roots, '#questionText_infoBotScreener, #BotScreenerVal, #chkNoDisplayNumber, .bot-screener')
-            .find(el => isElementVisible(el));
+        // 3. Image/text CAPTCHA & drag-and-drop bot-screener gates (e.g. PureSpectrum <ps-captcha>)
+        const botScreenerEl = queryAllInRoots(
+            roots,
+            '#questionText_infoBotScreener, #BotScreenerVal, #chkNoDisplayNumber, .bot-screener, ps-captcha, img[alt*="captcha" i], [aria-label*="characters you see in the image" i], [aria-label*="text you see in the image" i]'
+        ).find(el => isElementVisible(el));
         if (botScreenerEl) {
             return 'overlay';
         }
@@ -1719,7 +1721,7 @@
         if (/\bdrag\s+each\s+number\s+into\s+the\s+boxes\s+below\s+to\s+match\b/i.test(bodyText)) {
             return 'overlay';
         }
-        if (/\b(?:please\s+)?(?:enter|type)\s+(?:the\s+)?(?:text|characters?|letters?|numbers?|words?|code)\s+(?:that\s+)?(?:you\s+see|shown|displayed)?\s*(?:in\s+the\s+image|above|below)/i.test(bodyText)) {
+        if (/\b(?:please\s+)?(?:enter|type)\s+(?:the\s+)?(?:following\s+)?(?:text|characters?|letters?|numbers?|words?|code)\s+(?:that\s+)?(?:you\s+see|shown|displayed)?\s*(?:in\s+the\s+(?:image|text\s*box|box|field)|above|below)/i.test(bodyText)) {
             return 'overlay';
         }
 
@@ -3945,7 +3947,7 @@
         const remainingTextInputs = queryAllInRoots(
             roots,
             'textarea, input:not([type="radio"]):not([type="checkbox"]):not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="range"]):not([type="file"]):not([type="image"]), [contenteditable="true"]'
-        ).filter(t => isElementVisible(t) && !t.disabled && !t.readOnly && !handledInputs.has(t) && !isSpecifyInput(t) && !isSearchOrFilterInput(t) && !isNumericTotalOrReadOnlyInput(t) && !isHoneypotOrHiddenInput(t) && !isHudElement(t) && !t.closest('[data-test-id="ps_feedback_modal"], [data-testid="ps_feedback_modal"]') && t.getAttribute('role') !== 'combobox' && !isChatOrMessagingInput(t));
+        ).filter(t => isElementVisible(t) && !t.disabled && !t.readOnly && !handledInputs.has(t) && !isSpecifyInput(t) && !isSearchOrFilterInput(t) && !isNumericTotalOrReadOnlyInput(t) && !isHoneypotOrHiddenInput(t) && !isHudElement(t) && !t.closest('ps-captcha, [data-test-id="ps_feedback_modal"], [data-testid="ps_feedback_modal"]') && !/characters you see in the image|text you see in the image|captcha/i.test(`${t.getAttribute('aria-label') || ''} ${t.id || ''} ${t.name || ''}`) && t.getAttribute('role') !== 'combobox' && !isChatOrMessagingInput(t));
 
         for (const t of remainingTextInputs) {
             const prompt = extractPromptAboveGroup(t, allVisibleInputs) || findPromptAboveElement(t) || '';
