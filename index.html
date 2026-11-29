@@ -1444,6 +1444,27 @@
       width: 100%;
     }
 
+    .modal-email-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background-color: var(--surface-soft);
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      color: var(--text);
+      word-break: break-all;
+    }
+
+    .modal-icon.is-accent {
+      border-color: var(--accent-border);
+      background-color: var(--accent-soft);
+      color: var(--accent-text);
+    }
+
     /* Footer */
     .footer {
       border-top: 1px solid var(--border);
@@ -2025,10 +2046,10 @@
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
           <span>Download (.txt)</span>
         </button>
-        <a id="emailLogsBtn" class="btn btn-sm btn-outline is-disabled" href="mailto:privacy.elliptic748@slmails.com?subject=Universal%20Survey%20Solver%20-%20AI%20Fallback%20Logs" aria-disabled="true">
+        <button type="button" id="emailLogsBtn" class="btn btn-sm btn-outline" disabled>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
           <span>Send Logs</span>
-        </a>
+        </button>
         <button type="button" id="clearLogsBtn" class="btn btn-sm btn-danger-outline is-hidden">Clear</button>
       </div>
     </div>
@@ -2061,6 +2082,31 @@
       <div class="modal-actions">
         <button type="button" id="trueAutoConfirmBtn" class="btn btn-accent" disabled>Enable True Auto (3s)</button>
         <button type="button" id="trueAutoCancelBtn" class="btn btn-outline">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Send Logs Modal -->
+  <div id="sendLogsModal" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="sendLogsModalTitle" aria-describedby="sendLogsModalDesc">
+    <div class="modal-dialog">
+      <div class="modal-head">
+        <span class="modal-icon is-accent" aria-hidden="true">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
+        </span>
+        <h2 id="sendLogsModalTitle" class="modal-title">Send AI Fallback Logs</h2>
+      </div>
+      <p id="sendLogsModalDesc" class="modal-body">
+        Choose how you want to send your logs. <strong>Open in Gmail</strong> works directly in Chrome without needing a desktop mail app.
+      </p>
+      <div class="modal-email-row">
+        <span>privacy.elliptic748@slmails.com</span>
+        <button type="button" id="copyLogEmailBtn" class="btn btn-sm btn-outline" style="height:28px;padding:0 10px;font-size:12px;">Copy</button>
+      </div>
+      <div class="modal-actions">
+        <a id="openGmailLogsLink" href="https://mail.google.com/mail/?view=cm&amp;fs=1&amp;to=privacy.elliptic748@slmails.com" target="_blank" rel="noopener noreferrer" class="btn btn-accent">Open in Gmail (Chrome)</a>
+        <button type="button" id="copyLogsTextBtn" class="btn btn-outline">Copy Full Logs to Clipboard</button>
+        <a id="openMailtoLogsLink" href="mailto:privacy.elliptic748@slmails.com" class="btn btn-outline">Open Default Mail App</a>
+        <button type="button" id="sendLogsCloseBtn" class="btn btn-danger-outline">Close</button>
       </div>
     </div>
   </div>
@@ -2099,6 +2145,12 @@
       const downloadLogsBtn = document.getElementById('downloadLogsBtn');
       const emailLogsBtn = document.getElementById('emailLogsBtn');
       const clearLogsBtn = document.getElementById('clearLogsBtn');
+      const sendLogsModal = document.getElementById('sendLogsModal');
+      const openGmailLogsLink = document.getElementById('openGmailLogsLink');
+      const openMailtoLogsLink = document.getElementById('openMailtoLogsLink');
+      const copyLogsTextBtn = document.getElementById('copyLogsTextBtn');
+      const copyLogEmailBtn = document.getElementById('copyLogEmailBtn');
+      const sendLogsCloseBtn = document.getElementById('sendLogsCloseBtn');
 
       const heroHeading = document.getElementById('heroHeading');
       const sampleAnonBadge = document.getElementById('sampleAnonBadge');
@@ -2389,15 +2441,22 @@
 
       const FALLBACK_LOG_EMAIL = 'privacy.elliptic748@slmails.com';
 
-      function buildLogsMailtoHref(logText, count) {
+      function buildLogEmailPayload(logText, count, maxBodyChars) {
         const subject = `Universal Survey Solver - AI Fallback Logs (${count})`;
         const raw = String(logText || '').trim();
-        const maxBodyChars = 1800;
         const body = raw.length > maxBodyChars
-          ? `${raw.slice(0, maxBodyChars)}
-
---- [Truncated for email link — please attach the downloaded .txt file for the full log] ---`
+          ? `${raw.slice(0, maxBodyChars)}\n\n--- [Truncated — attach the downloaded survey-solver-selfheal-log.txt file for the full log] ---`
           : (raw || 'Please attach the downloaded survey-solver-selfheal-log.txt file.');
+        return { subject, body };
+      }
+
+      function buildLogsGmailHref(logText, count) {
+        const { subject, body } = buildLogEmailPayload(logText, count, 1500);
+        return `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(FALLBACK_LOG_EMAIL)}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+      }
+
+      function buildLogsMailtoHref(logText, count) {
+        const { subject, body } = buildLogEmailPayload(logText, count, 900);
         return `mailto:${FALLBACK_LOG_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
       }
 
@@ -2409,16 +2468,81 @@
         selfHealLogBadge.classList.toggle('is-neutral', !hasLogs);
         downloadLogsBtn.disabled = !hasLogs;
         if (emailLogsBtn) {
-          emailLogsBtn.classList.toggle('is-disabled', !hasLogs);
-          emailLogsBtn.setAttribute('aria-disabled', String(!hasLogs));
-          emailLogsBtn.href = hasLogs
-            ? buildLogsMailtoHref(cachedSelfHealLogText, cachedSelfHealLogCount)
-            : `mailto:${FALLBACK_LOG_EMAIL}?subject=${encodeURIComponent('Universal Survey Solver - AI Fallback Logs')}`;
+          emailLogsBtn.disabled = !hasLogs;
+        }
+        if (openGmailLogsLink) {
+          openGmailLogsLink.href = buildLogsGmailHref(cachedSelfHealLogText, cachedSelfHealLogCount);
+        }
+        if (openMailtoLogsLink) {
+          openMailtoLogsLink.href = buildLogsMailtoHref(cachedSelfHealLogText, cachedSelfHealLogCount);
         }
         clearLogsBtn.classList.toggle('is-hidden', !hasLogs);
         selfHealLogNote.textContent = hasLogs
           ? `${cachedSelfHealLogCount} AI fallback ${cachedSelfHealLogCount === 1 ? 'event' : 'events'} stored locally. Click Download to save as a .txt file or Send Logs to email them.`
           : 'Saved privately in your browser when AI fallback helps a stuck page. Download them here anytime.';
+      }
+
+      function closeSendLogsModal(restoreFocus) {
+        if (sendLogsModal) sendLogsModal.classList.add('is-hidden');
+        if (restoreFocus && emailLogsBtn) emailLogsBtn.focus();
+      }
+
+      if (emailLogsBtn) {
+        emailLogsBtn.addEventListener('click', () => {
+          if (cachedSelfHealLogCount <= 0) return;
+          if (openGmailLogsLink) openGmailLogsLink.href = buildLogsGmailHref(cachedSelfHealLogText, cachedSelfHealLogCount);
+          if (openMailtoLogsLink) openMailtoLogsLink.href = buildLogsMailtoHref(cachedSelfHealLogText, cachedSelfHealLogCount);
+          if (sendLogsModal) {
+            sendLogsModal.classList.remove('is-hidden');
+            if (openGmailLogsLink) openGmailLogsLink.focus();
+          }
+        });
+      }
+
+      if (sendLogsCloseBtn) {
+        sendLogsCloseBtn.addEventListener('click', () => closeSendLogsModal(true));
+      }
+
+      if (sendLogsModal) {
+        sendLogsModal.addEventListener('click', (e) => {
+          if (e.target === sendLogsModal) closeSendLogsModal(true);
+        });
+      }
+
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && sendLogsModal && !sendLogsModal.classList.contains('is-hidden')) {
+          closeSendLogsModal(true);
+        }
+      });
+
+      async function copyTextWithFeedback(text, btn, defaultLabel) {
+        try {
+          await navigator.clipboard.writeText(text);
+          btn.textContent = 'Copied ✓';
+          setTimeout(() => { btn.textContent = defaultLabel; }, 1800);
+        } catch (err) {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          try { document.execCommand('copy'); } catch (e2) {}
+          ta.remove();
+          btn.textContent = 'Copied ✓';
+          setTimeout(() => { btn.textContent = defaultLabel; }, 1800);
+        }
+      }
+
+      if (copyLogEmailBtn) {
+        copyLogEmailBtn.addEventListener('click', () => copyTextWithFeedback(FALLBACK_LOG_EMAIL, copyLogEmailBtn, 'Copy'));
+      }
+
+      if (copyLogsTextBtn) {
+        copyLogsTextBtn.addEventListener('click', () => {
+          if (!cachedSelfHealLogText) return;
+          copyTextWithFeedback(cachedSelfHealLogText, copyLogsTextBtn, 'Copy Full Logs to Clipboard');
+        });
       }
 
       downloadLogsBtn.addEventListener('click', () => {
