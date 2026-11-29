@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.71
+// @version      1.1.72
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -80,7 +80,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.71';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.72';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -694,6 +694,15 @@
         }
     }
 
+    function isCpxResearchHost(urlStr = location.href) {
+        try {
+            const u = new URL(urlStr, location.href);
+            return /(?:^|\.)cpx-research\.com$/i.test(u.hostname);
+        } catch (e) {
+            return false;
+        }
+    }
+
     function isGainSurveyWallUrl(urlStr = location.href) {
         try {
             const u = new URL(urlStr, location.href);
@@ -1031,7 +1040,7 @@
             if (isPanelReturnOrUtilityUrl(urlStr)) return true;
             if (host === 'docs.google.com' && path.startsWith('/forms/')) return true;
             if (host === 'forms.gle' || host === 'forms.office.com' || host === 'forms.microsoft.com') return true;
-            if (/(?:^|\.)(?:gain\.gg|primeearn\.com|primeopinion\.com|primeopinions\.com|freecash\.com|heypiggy\.com|brandedsurveys\.com|attapoll\.com|cpx-research\.com|swagbucks\.com|ayetstudios\.com|ayet\.io|bitlabs\.ai|pollfish\.com|tapresearch\.com|theoremreach\.com|inbrain\.ai|your-surveys\.com|samplicio\.us|cint\.com|purespectrum\.com|spectrumsurveys\.com|dynata\.com|toluna\.com|ipsos\.com|ipsosinteractive\.com|qualtrics\.com|surveymonkey\.com|decipherinc\.com|focusvision\.com|forsta\.com|confirmit\.com|alchemer\.com|surveygizmo\.com|typeform\.com|jotform\.com|questionpro\.com|zohopublic\.com|sogosurvey\.com|sawtoothsoftware\.com|cloudresearch\.com|prolific\.com|prolific\.co|mturk\.com|intellisurvey\.com|kantar\.com|insightexpress\.com|trayistats\.com|lightspeedresearch\.com|nielsen\.com|harrisx\.com|yougov\.com|savanta\.com|questmindshare\.com|researchnow\.com|maruvoice\.com|medallia\.com|delighted\.com|surveyjs\.io|usamp\.com|luc\.id|lucidhq\.com|zamplia\.com|sago\.com|schlesingergroup\.com|innovatemr\.com|opinionoutpost\.com|inboxdollars\.com|mypoints\.com|qmee\.com|five-surveys\.com|fivesurveys\.com|hey-cash\.com|heycash\.com|earnhaus\.com|surveys\.com|surveylion\.com|surveyrouter\.com|surveyb\.com|researchresults\.com|voxco\.com|neburesearch\.com|checkmarket\.com|snapsurveys\.com|questionworld\.com|panelbase\.net|acop\.com|globaltestmarket\.com|lifepointspanel\.com|mysurvey\.com|valopinions\.com|valuedopinions\.com|opinionworld\.com|e-rewards\.com|epollsurveys\.com|pineconeresearch\.com|mintvine\.com|crowdology\.com|panelpolls\.com|mobrog\.com|triaba\.com|surveoo\.com|surveyeah\.com|paidviewpoint\.com)$/i.test(host)) {
+            if (/(?:^|\.)(?:gain\.gg|primeearn\.com|primeopinion\.com|primeopinions\.com|freecash\.com|heypiggy\.com|brandedsurveys\.com|attapoll\.com|cpx-research\.com|swagbucks\.com|ayetstudios\.com|ayet\.io|bitlabs\.ai|pollfish\.com|tapresearch\.com|theoremreach\.com|inbrain\.ai|your-surveys\.com|samplicio\.us|cint\.com|purespectrum\.com|spectrumsurveys\.com|dynata\.com|toluna\.com|ipsos\.com|ipsosinteractive\.com|qualtrics\.com|surveymonkey\.com|decipherinc\.com|focusvision\.com|forsta\.com|confirmit\.com|alchemer\.com|surveygizmo\.com|typeform\.com|jotform\.com|questionpro\.com|zohopublic\.com|sogosurvey\.com|sawtoothsoftware\.com|cloudresearch\.com|prolific\.com|prolific\.co|mturk\.com|intellisurvey\.com|kantar\.com|insightexpress\.com|trayistats\.com|opinionselite\.com|lightspeedresearch\.com|nielsen\.com|harrisx\.com|yougov\.com|savanta\.com|questmindshare\.com|researchnow\.com|maruvoice\.com|medallia\.com|delighted\.com|surveyjs\.io|usamp\.com|luc\.id|lucidhq\.com|zamplia\.com|sago\.com|schlesingergroup\.com|innovatemr\.com|opinionoutpost\.com|inboxdollars\.com|mypoints\.com|qmee\.com|five-surveys\.com|fivesurveys\.com|hey-cash\.com|heycash\.com|earnhaus\.com|surveys\.com|surveylion\.com|surveyrouter\.com|surveyb\.com|researchresults\.com|voxco\.com|neburesearch\.com|checkmarket\.com|snapsurveys\.com|questionworld\.com|panelbase\.net|acop\.com|globaltestmarket\.com|lifepointspanel\.com|mysurvey\.com|valopinions\.com|valuedopinions\.com|opinionworld\.com|e-rewards\.com|epollsurveys\.com|pineconeresearch\.com|mintvine\.com|crowdology\.com|panelpolls\.com|mobrog\.com|triaba\.com|surveoo\.com|surveyeah\.com|paidviewpoint\.com)$/i.test(host)) {
                 return true;
             }
             if (/^(?:surveys?|panel|research|study|studies|poll|polls|feedback|questionnaire|screener|cawi|wix)\./i.test(host)) {
@@ -1541,7 +1550,7 @@
         if (isAutoFarmSessionTab()) return true;
         if (isNonGainOfferWallPage()) return true;
         const host = location.hostname.toLowerCase();
-        if (/(?:^|\.)(?:cpx-research\.com|ayetstudios\.com|ayet\.io|primeearn\.com|r\.prmin\.net|samplicio\.us|cint\.com|purespectrum\.com|spectrumsurveys\.com|dynata\.com|toluna\.com|decipherinc\.com|qualtrics\.com|questmindshare\.com|insightexpress\.com|kantar\.com|trayistats\.com)$/i.test(host)) {
+        if (/(?:^|\.)(?:cpx-research\.com|ayetstudios\.com|ayet\.io|primeearn\.com|r\.prmin\.net|samplicio\.us|cint\.com|purespectrum\.com|spectrumsurveys\.com|dynata\.com|toluna\.com|decipherinc\.com|qualtrics\.com|questmindshare\.com|insightexpress\.com|kantar\.com|trayistats\.com|opinionselite\.com)$/i.test(host)) {
             return true;
         }
         return false;
@@ -2747,6 +2756,62 @@
         return 0;
     }
 
+    function detectLoadingIndicatorOnPage(cachedRoots = null) {
+        try {
+            const roots = cachedRoots || collectDocumentRoots();
+            const loaderSel = [
+                '[role="progressbar"]',
+                '[aria-busy="true"]',
+                '.loading-indicator',
+                '.loading-circle',
+                '.spinner',
+                '.spinner-border',
+                '.spinner-grow',
+                '.loader',
+                '.preloader',
+                '.loading-spinner',
+                '.loading-overlay',
+                '.page-loader',
+                '.mat-spinner',
+                '.mat-progress-spinner',
+                '.mat-mdc-progress-spinner',
+                '.p-progress-spinner',
+                '.fa-spinner',
+                '.fa-circle-notch',
+                '.fa-spin',
+                '.fa-pulse',
+                '.lucide-loader',
+                '.lucide-loader-2',
+                '.lucide-loader-circle',
+                '#working',
+                '.geoloader',
+                '[class*="spinner" i]',
+                '[class*="preloader" i]',
+                '[class*="loading-icon" i]',
+                '[class*="loading_icon" i]',
+                '[class*="loading-indicator" i]',
+                'img[src*="loading" i]',
+                'img[src*="spinner" i]',
+                'img[alt*="loading" i]'
+            ].join(', ');
+
+            const visibleLoader = queryAllInRoots(roots, loaderSel).find(el => {
+                if (!isElementVisible(el) || isHudElement(el) || isInsideMediaPlayerChrome(el)) return false;
+                if (el.closest('header, nav, footer')) return false;
+                const r = el.getBoundingClientRect();
+                return r.width >= 10 && r.height >= 10;
+            });
+            if (visibleLoader) return true;
+
+            const bodyText = (document.body?.innerText || '').replace(/\s+/g, ' ').trim();
+            if (bodyText.length > 0 && bodyText.length <= 500 &&
+                /\b(loading|please\s+wait|finding\s+(?:your|a)\s+(?:ideal\s+)?survey|redirecting|connecting|verifying|checking\s+(?:your|availability)|preparing\s+(?:your\s+)?survey|one\s+moment|hang\s+tight|just\s+a\s+moment|searching\s+for\s+(?:a\s+)?survey)\b/i.test(bodyText)) {
+                return true;
+            }
+        } catch (e) {}
+        return false;
+    }
+
     function detectEndOfSurveyPage(cachedRoots = null) {
         try {
             const roots = cachedRoots || collectDocumentRoots();
@@ -3123,6 +3188,7 @@
             let lastStuckSignature = persistedStuck.sig;
             let sameSignatureClicks = persistedStuck.count;
             let emptyIdleTicks = 0;
+            let loadingWaitTicks = 0;
 
             while (autoFarmActive && !abortRequested) {
                 if (hasGlobalKillSince(autoFarmStartedAt)) {
@@ -3160,6 +3226,7 @@
                     lastStuckSignature = '';
                     sameSignatureClicks = 0;
                     emptyIdleTicks = 0;
+                    loadingWaitTicks = 0;
                     lastRandomPauseAt = 0;
                     if (isOfferWallPage()) {
                         clearSessionMemory();
@@ -3357,8 +3424,15 @@
                     }
 
                     if (progressivePass === 0) {
-                        await maybeRandomHumanPause(RANDOM_PAUSE.chanceBeforeSolve, 'Auto-Farm: reading...', 'farming');
-                        if (abortRequested || !autoFarmActive) return;
+                        if (isCpxResearchHost()) {
+                            const cpxReadMs = randomBetween(1400, 2300);
+                            updateHUD('CPX: reading...', 'farming');
+                            await abortableSleep(cpxReadMs);
+                            if (abortRequested || !autoFarmActive) return;
+                        } else {
+                            await maybeRandomHumanPause(RANDOM_PAUSE.chanceBeforeSolve, 'Auto-Farm: reading...', 'farming');
+                            if (abortRequested || !autoFarmActive) return;
+                        }
                     }
 
                     isProcessing = true;
@@ -3570,8 +3644,25 @@
                         triggerAbort('Auto-Farm finished', 'active');
                         return;
                     }
+                    if (detectLoadingIndicatorOnPage(postRoots)) {
+                        loadingWaitTicks++;
+                        if (loadingWaitTicks >= 60) {
+                            loadingWaitTicks = 0;
+                            if (isTrueAutoEnabled() && !isOfferWallPage(postRoots)) {
+                                returnToWallForTrueAuto('loading timeout', 'error');
+                            } else {
+                                triggerAbort('Farm stopped: loading timeout', 'info');
+                            }
+                            return;
+                        }
+                        const elapsedSec = Math.round(loadingWaitTicks * 1.5);
+                        updateHUD(`Loading... (${elapsedSec}s)`, 'farming');
+                        await abortableSleep(1500);
+                        continue;
+                    }
+                    loadingWaitTicks = 0;
                     emptyIdleTicks++;
-                    if (emptyIdleTicks === 3 && !isOfferWallPage(postRoots)) {
+                    if (emptyIdleTicks === 3 && !isOfferWallPage(postRoots) && !isCpxResearchHost()) {
                         const healSig = getPageSignature(postRoots, postBlocks);
                         const rescued = await attemptLastResortAiNavigation('waiting_for_page', postRoots, postBlocks, healSig);
                         if (abortRequested || !autoFarmActive) return;
@@ -3593,6 +3684,7 @@
                     continue;
                 }
                 emptyIdleTicks = 0;
+                loadingWaitTicks = 0;
 
                 // Advance incomplete Confirmit carousels (.cf-carousel) via next arrow / paging dot before clicking page Next
                 if (stillUnanswered.length === 0) {
@@ -3780,15 +3872,22 @@
                 writeReloadStuckState(lastStuckSignature, sameSignatureClicks);
 
                 // 4. Guaranteed settle break before clicking Next (always pauses cleanly after answering or retrying)
-                const didRandomPause = await maybeRandomHumanPause(RANDOM_PAUSE.chanceBeforeNext, 'Auto-Farm: pausing...', 'farming');
-                if (abortRequested || !autoFarmActive) return;
-                if (!didRandomPause) {
-                    const useSolvedBreak = solvedAnyOnPage || sameSignatureClicks > 1;
-                    const preNextRange = useSolvedBreak ? SPD.preNextSolved : SPD.preNextEmpty;
-                    const preNextDelay = randomBetween(preNextRange[0], preNextRange[1]);
-                    updateHUD('Auto-Farm: Next...', 'farming');
-                    await abortableSleep(preNextDelay);
+                if (isCpxResearchHost()) {
+                    const cpxNextMs = solvedAnyOnPage ? randomBetween(2200, 3600) : randomBetween(1300, 2100);
+                    updateHUD('CPX: pacing...', 'farming');
+                    await abortableSleep(cpxNextMs);
                     if (abortRequested || !autoFarmActive) return;
+                } else {
+                    const didRandomPause = await maybeRandomHumanPause(RANDOM_PAUSE.chanceBeforeNext, 'Auto-Farm: pausing...', 'farming');
+                    if (abortRequested || !autoFarmActive) return;
+                    if (!didRandomPause) {
+                        const useSolvedBreak = solvedAnyOnPage || sameSignatureClicks > 1;
+                        const preNextRange = useSolvedBreak ? SPD.preNextSolved : SPD.preNextEmpty;
+                        const preNextDelay = randomBetween(preNextRange[0], preNextRange[1]);
+                        updateHUD('Auto-Farm: Next...', 'farming');
+                        await abortableSleep(preNextDelay);
+                        if (abortRequested || !autoFarmActive) return;
+                    }
                 }
 
                 if (isOtherTabLockActive()) {
@@ -4194,10 +4293,18 @@
             }
         } catch (e) {}
         const combined = parts.join(' ').trim();
+        const cls = typeof el.className === 'string' ? el.className : '';
+        if (/\bng-pending\b/i.test(cls)) return '';
+        const isPsZip = Boolean(el.closest?.('ps-zipcode-question, ps-alpha-numeric-input') || el.getAttribute?.('data-e2e') === 'alpha-numeric-input');
+        if (isPsZip && /\bng-valid\b/i.test(cls) && !combined) return '';
+        const isAngularInvalidOnly = /\bng-invalid\b/i.test(cls) && !/\b(error|FailedValidation)\b/i.test(cls) && el.getAttribute('aria-invalid') !== 'true';
         const isMarkedInvalid = el.getAttribute('aria-invalid') === 'true' ||
-            /\b(error|invalid|FailedValidation)\b/i.test(typeof el.className === 'string' ? el.className : '');
+            /\b(error|invalid|FailedValidation)\b/i.test(cls);
         if (combined && (isMarkedInvalid || /\b(maximum|minimum|at\s+least|at\s+most|no\s+more\s+than|up\s+to|exact(?:ly)?|box(?:es)?|you\s+checked|allowed|characters?|chars?|words?|required|invalid|valid\s+number|enter\s+(?:a\s+)?(?:valid\s+)?number|too\s+(?:long|short))\b/i.test(combined))) {
             return combined;
+        }
+        if (isAngularInvalidOnly && isPsZip && /^\d{5}$/.test(String(el.value || '').trim())) {
+            return '';
         }
         return isMarkedInvalid ? 'Field marked invalid' : '';
     }
@@ -4264,8 +4371,12 @@
             return false;
         }
         if (b.type === 'text') {
-            const hasText = (b.element.value || b.element.textContent || '').trim().length > 0;
-            if (!hasText) return false;
+            const valText = (b.element.value || b.element.textContent || '').trim();
+            if (valText.length === 0) return false;
+            const isPsZip = Boolean(b.element.closest?.('ps-zipcode-question, ps-alpha-numeric-input') || b.element.getAttribute?.('data-e2e') === 'alpha-numeric-input');
+            if (isPsZip && /^\d{5}$/.test(valText) && (touchedElements.has(b.element) || /\bng-valid\b/i.test(b.element.className || ''))) {
+                return true;
+            }
             if (getFieldValidationErrorText(b.element) && (validationRetryCounts.get(b.element) || 0) < 1) {
                 return false;
             }
@@ -7155,9 +7266,26 @@ Output strictly a JSON object formatted as: {"counts": [count0, count1, count2]}
             }
         };
 
+        const isPsZipInput = Boolean(
+            target.closest?.('ps-zipcode-question, ps-alpha-numeric-input') ||
+            target.getAttribute?.('data-e2e') === 'alpha-numeric-input'
+        );
+        const existingVal = ((target.isContentEditable ? target.textContent : target.value) || '').trim();
+        if (isPsZipInput && /^\d{5}$/.test(existingVal) && (touchedElements.has(target) || /\bng-valid\b/i.test(target.className || ''))) {
+            touchedElements.add(target);
+            return;
+        }
+
         try {
-            updateHUD(`Generating ${mode.toLowerCase().replace('_', ' ')}...`, 'working');
-            const responseText = await queryGeminiForText(promptText, rowLabel, constraints, mode, imagePart);
+            let responseText = '';
+            const profileZip = parseProfileLocationHints().zip;
+            const isZipField = isPsZipInput || /\b(zip\s*code|zipcode|postal\s*code)\b/i.test(`${promptText} ${rowLabel} ${target.getAttribute('aria-labelledby') || ''}`);
+            if (isZipField && profileZip && /^\d{5}$/.test(profileZip)) {
+                responseText = profileZip;
+            } else {
+                updateHUD(`Generating ${mode.toLowerCase().replace('_', ' ')}...`, 'working');
+                responseText = await queryGeminiForText(promptText, rowLabel, constraints, mode, imagePart);
+            }
             if (abortRequested) return;
             let fittedText = fitToConstraints(responseText, constraints, mode);
 
@@ -7174,8 +7302,19 @@ Output strictly a JSON object formatted as: {"counts": [count0, count1, count2]}
             }
 
             await typeValueOnTarget(target, fittedText, constraints);
+            touchedElements.add(target);
             if (!abortRequested) {
-                await abortableSleep(200);
+                if (isPsZipInput) {
+                    // Wait for PureSpectrum Angular async ZIP validation (ng-pending -> ng-valid) before checking errors
+                    const zipWaitStart = Date.now();
+                    while (!abortRequested && (Date.now() - zipWaitStart) < 1600) {
+                        const clsNow = typeof target.className === 'string' ? target.className : '';
+                        if (/\bng-valid\b/i.test(clsNow) && !/\bng-pending\b/i.test(clsNow)) break;
+                        await abortableSleep(140);
+                    }
+                } else {
+                    await abortableSleep(200);
+                }
             }
 
             // Self-heal once if post-typing client validation reveals a tighter limit or error
@@ -7665,11 +7804,12 @@ RULES:
     }
 
     function calculateTypingDelay(char, prevChar) {
-        if (/[.!?]/.test(prevChar)) return randomBetween(SPD.typeSentence[0], SPD.typeSentence[1]);
-        if (/[,;:]/.test(prevChar)) return randomBetween(SPD.typeComma[0], SPD.typeComma[1]);
-        if (char === ' ') return randomBetween(SPD.typeSpace[0], SPD.typeSpace[1]);
-        if (Math.random() < 0.04) return randomBetween(SPD.typeComma[0], SPD.typeComma[1]);
-        return randomBetween(SPD.typeBase[0], SPD.typeBase[1]);
+        const mult = isCpxResearchHost() ? 1.35 : 1;
+        if (/[.!?]/.test(prevChar)) return Math.round(randomBetween(SPD.typeSentence[0], SPD.typeSentence[1]) * mult);
+        if (/[,;:]/.test(prevChar)) return Math.round(randomBetween(SPD.typeComma[0], SPD.typeComma[1]) * mult);
+        if (char === ' ') return Math.round(randomBetween(SPD.typeSpace[0], SPD.typeSpace[1]) * mult);
+        if (Math.random() < 0.04) return Math.round(randomBetween(SPD.typeComma[0], SPD.typeComma[1]) * mult);
+        return Math.round(randomBetween(SPD.typeBase[0], SPD.typeBase[1]) * mult);
     }
 
     const PUNCT_KEY_MAP = {
@@ -8572,7 +8712,11 @@ RULES:
     function assessDetectionUncertainty(roots, allBlocks) {
         if (isOnWelcomePage() || isOfferWallPage(roots) || isNonGainOfferWallPage(roots) || detectAyetScreenoutPage(roots)) return { uncertain: false, reason: '' };
         // Give async pre-survey questionnaires (e.g. offers.cpx-research.com) a moment to mount before falling back to AI
-        if (allBlocks.length === 0 && typeof performance !== 'undefined' && performance.now() < 3500) {
+        const bootGraceMs = isCpxResearchHost() ? 5500 : 3500;
+        if (allBlocks.length === 0 && typeof performance !== 'undefined' && performance.now() < bootGraceMs) {
+            return { uncertain: false, reason: '' };
+        }
+        if (allBlocks.length === 0 && detectLoadingIndicatorOnPage(roots)) {
             return { uncertain: false, reason: '' };
         }
         if (detectBlockingCaptcha(roots, allBlocks.length > 0)) return { uncertain: false, reason: '' };
