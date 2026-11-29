@@ -1990,9 +1990,23 @@
           <h2 class="optional-title">True Auto Mode</h2>
           <span id="trueAutoStateBadge" class="soft-badge is-neutral">OFF</span>
         </div>
-        <span id="trueAutoNote" class="optional-sub">Stops safely when you finish a survey. Turn on to automatically pick the next survey on gain.gg or PrimeEarn.</span>
+        <span id="trueAutoNote" class="optional-sub">Stops safely when you finish a survey. Turn on to automatically pick the next survey on gain.gg/surveys.</span>
       </div>
       <button type="button" id="trueAutoToggle" class="switch-btn" role="switch" aria-checked="false" aria-label="Toggle True Auto mode">
+        <span class="switch-knob"></span>
+      </button>
+    </div>
+
+    <!-- Pause on CAPTCHA Toggle Card -->
+    <div id="step-captcha-pause" class="toggle-card">
+      <div class="optional-summary-left">
+        <div class="optional-title-line">
+          <h2 class="optional-title">Pause on CAPTCHA</h2>
+          <span id="pauseCaptchaStateBadge" class="soft-badge">ON</span>
+        </div>
+        <span id="pauseCaptchaNote" class="optional-sub">Pauses the script at CAPTCHAs without closing the tab. Turn off to close CAPTCHA tabs and return to gain.gg/surveys (only applies when True Auto is ON; always pauses when True Auto is OFF).</span>
+      </div>
+      <button type="button" id="pauseCaptchaToggle" class="switch-btn" role="switch" aria-checked="true" aria-label="Toggle Pause on CAPTCHA">
         <span class="switch-knob"></span>
       </button>
     </div>
@@ -2077,6 +2091,9 @@
       const trueAutoModal = document.getElementById('trueAutoModal');
       const trueAutoConfirmBtn = document.getElementById('trueAutoConfirmBtn');
       const trueAutoCancelBtn = document.getElementById('trueAutoCancelBtn');
+      const pauseCaptchaToggle = document.getElementById('pauseCaptchaToggle');
+      const pauseCaptchaStateBadge = document.getElementById('pauseCaptchaStateBadge');
+      const pauseCaptchaNote = document.getElementById('pauseCaptchaNote');
       const selfHealLogBadge = document.getElementById('selfHealLogBadge');
       const selfHealLogNote = document.getElementById('selfHealLogNote');
       const downloadLogsBtn = document.getElementById('downloadLogsBtn');
@@ -2331,6 +2348,40 @@
           closeTrueAutoModal(true);
         }
       });
+
+      // Pause on CAPTCHA Toggle (ON by default; only applies when True Auto is ON)
+      const PAUSE_CAPTCHA_LS_KEY = 'gt_welcome_pause_captcha_v1';
+      function renderPauseCaptchaUI(enabled, noteSuffix) {
+        const on = Boolean(enabled);
+        if (pauseCaptchaToggle) pauseCaptchaToggle.setAttribute('aria-checked', String(on));
+        if (pauseCaptchaStateBadge) {
+          pauseCaptchaStateBadge.textContent = on ? 'ON' : 'OFF';
+          pauseCaptchaStateBadge.classList.toggle('is-neutral', !on);
+        }
+        if (pauseCaptchaNote && noteSuffix) {
+          pauseCaptchaNote.textContent = on
+            ? `On (${noteSuffix}) — pauses at CAPTCHAs without closing the tab (always pauses when True Auto is OFF).`
+            : `Off (${noteSuffix}) — closes CAPTCHA tabs and returns to gain.gg/surveys when True Auto is ON (still pauses when True Auto is OFF).`;
+        }
+      }
+
+      try {
+        const storedPauseCaptcha = localStorage.getItem(PAUSE_CAPTCHA_LS_KEY);
+        renderPauseCaptchaUI(storedPauseCaptcha === null ? true : storedPauseCaptcha !== '0');
+      } catch (e) {
+        renderPauseCaptchaUI(true);
+      }
+
+      if (pauseCaptchaToggle) {
+        pauseCaptchaToggle.addEventListener('click', () => {
+          const next = pauseCaptchaToggle.getAttribute('aria-checked') !== 'true';
+          try { localStorage.setItem(PAUSE_CAPTCHA_LS_KEY, next ? '1' : '0'); } catch (e) {}
+          renderPauseCaptchaUI(next, bridgeConnected ? 'syncing…' : 'saved locally');
+          if (bridgeConnected) {
+            window.dispatchEvent(new CustomEvent('gt:set-pause-on-captcha', { detail: { enabled: next } }));
+          }
+        });
+      }
 
       // AI Fallback Logs (downloadable only from this page)
       let cachedSelfHealLogCount = 0;
@@ -2632,6 +2683,10 @@
         if (typeof detail.trueAuto === 'boolean') {
           renderTrueAutoUI(detail.trueAuto, 'synced');
         }
+        if (typeof detail.pauseOnCaptcha === 'boolean') {
+          try { localStorage.setItem(PAUSE_CAPTCHA_LS_KEY, detail.pauseOnCaptcha ? '1' : '0'); } catch (err) {}
+          renderPauseCaptchaUI(detail.pauseOnCaptcha, 'synced');
+        }
         if (typeof detail.selfHealLogCount === 'number') {
           renderSelfHealLogsUI(detail.selfHealLogCount, detail.selfHealLogText || '');
         }
@@ -2646,6 +2701,11 @@
       window.addEventListener('gt:true-auto-saved', (e) => {
         const d = e.detail || {};
         if (d.ok) renderTrueAutoUI(Boolean(d.enabled), 'synced');
+      });
+
+      window.addEventListener('gt:pause-on-captcha-saved', (e) => {
+        const d = e.detail || {};
+        if (d.ok) renderPauseCaptchaUI(Boolean(d.enabled), 'synced');
       });
 
       window.addEventListener('gt:profile-saved', (e) => {
