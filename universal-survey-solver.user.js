@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.73
+// @version      1.1.74
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -21,6 +21,7 @@
 // @grant        unsafeWindow
 // @connect      generativelanguage.googleapis.com
 // @connect      update.greasyfork.org
+// @connect      *
 // @run-at       document-idle
 // ==/UserScript==
 
@@ -80,7 +81,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.73';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.74';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -4248,7 +4249,7 @@
             const batchable = [];
             const sequential = [];
             for (const b of unansweredBlocks) {
-                if (b.type === 'choices' || b.type === 'select') {
+                if ((b.type === 'choices' || b.type === 'select') && !findQuestionImageNearElement(b.element)) {
                     batchable.push(b);
                 } else {
                     sequential.push(b);
@@ -7217,7 +7218,7 @@ Output strictly a JSON object formatted as: {"counts": [count0, count1, count2]}
             return 'NUMERIC_SCALE';
         }
 
-        if (/\b(radio\s*station|station\s*\d+|brand\s*\d+|store\s*\d+|website\s*\d+|item\s*\d+|specify|name of|city|state|company|employer|carrier|job\s*title|school|car\s*make|model)\b/i.test(fullContext) ||
+        if (/\b(radio\s*station|station\s*\d+|brand\s*\d+|store\s*\d+|website\s*\d+|item\s*\d+|specify|name of|city|state|company|employer|carrier|job\s*title|school|car\s*make|model|mascot|what\s+(?:brand|company|product|character|logo|store|app|celebrity)|which\s+(?:brand|company|product|logo)|associate\s+(?:him|her|it|them|this)\s+with)\b/i.test(fullContext) ||
             /\b(please\s*list\s*the\s*(?:radio\s*stations|brands|stores|websites|names))\b/i.test(fullContext) ||
             (maxLen > 0 && maxLen <= 40 && !/\b(why|explain|describe|minimum)\b/i.test(fullContext))) {
             return 'SHORT_ENTITY';
@@ -7226,21 +7227,45 @@ Output strictly a JSON object formatted as: {"counts": [count0, count1, count2]}
         return 'OPEN_ENDED';
     }
 
+    const fetchedImageInlineCache = new Map();
+
     function findQuestionImageNearElement(el) {
         if (!el) return null;
         try {
             const er = el.getBoundingClientRect();
-            const scope = el.closest('form, .question, .QuestionOuter, .sd-question, fieldset, [class*="question" i], [role="group"], main') || document.body;
-            if (!scope) return null;
-            const imgs = Array.from(scope.querySelectorAll('img, canvas')).filter(img => {
-                if (!isElementVisible(img) || isHudElement(img)) return false;
-                const sig = `${img.className || ''} ${img.alt || ''} ${img.id || ''} ${img.getAttribute?.('src')?.slice(0, 120) || ''}`;
-                if (/\b(logo|brand[-_]?icon|avatar|captcha)\b/i.test(sig)) return false;
+            const isCandidateStimulusImage = (img, insideLabelledBy = false) => {
+                if (!img || !isElementVisible(img) || isHudElement(img) || isInsideMediaPlayerChrome(img)) return false;
+                if (img.closest('header, nav, footer, [role="banner"], [role="navigation"], [role="contentinfo"]')) return false;
+                const src = (img.getAttribute?.('src') || '').slice(0, 180);
+                const sig = `${img.className || ''} ${img.alt || ''} ${img.id || ''} ${src}`;
+                if (/\b(captcha|spinner|loader|loading|avatar|favicon|oclogo|providericon|coinicon)\b/i.test(sig)) return false;
+                const insideQuestionWrap = insideLabelledBy || Boolean(img.closest('.question, .question-label, .QuestionText, .question-text, .cf-question, .cm-question, .sd-question, fieldset'));
+                if (!insideQuestionWrap && /\b(site[-_]?logo|header[-_]?logo|brand[-_]?icon|logo)\b/i.test(sig)) return false;
+
                 const ir = img.getBoundingClientRect();
-                if (ir.width < 140 || ir.height < 24 || ir.height > 440) return false;
+                const maxDim = Math.max(ir.width, ir.height);
+                const minDim = Math.min(ir.width, ir.height);
+                if (maxDim < 55 || minDim < 24 || ir.width > 1200 || ir.height > 900 || (ir.width * ir.height) < 1800) return false;
+
+                if (insideLabelledBy) return true;
                 const isExplicitTa = img.matches('.taImage, img[alt="TA"], [class*="taimage" i]');
-                return isExplicitTa || (ir.top <= er.top + 12 && (er.top - ir.bottom) <= 360);
-            });
+                return isExplicitTa || (ir.top <= er.top + 24 && (er.top - ir.bottom) <= 520);
+            };
+
+            // 1. Prefer images explicitly inside aria-labelledby target(s) (e.g. InsightExpress #question-label-202)
+            const labelledIds = (el.getAttribute?.('aria-labelledby') || '').trim().split(/\s+/).filter(Boolean);
+            const root = el.getRootNode ? el.getRootNode() : document;
+            for (const lid of labelledIds) {
+                const ref = (root.getElementById ? root.getElementById(lid) : null) || document.getElementById(lid);
+                if (!ref) continue;
+                const refImgs = Array.from(ref.querySelectorAll('img, canvas')).filter(img => isCandidateStimulusImage(img, true));
+                if (refImgs.length > 0) return refImgs[0];
+            }
+
+            // 2. Fall back to nearest stimulus image in the same question/form container
+            const scope = el.closest('.form-group.question, .question, .QuestionOuter, .cf-question, .cm-question, .sd-question, fieldset, [class*="question" i], [role="group"], form, main') || document.body;
+            if (!scope) return null;
+            const imgs = Array.from(scope.querySelectorAll('img, canvas')).filter(img => isCandidateStimulusImage(img, false));
             if (imgs.length === 0) return null;
             imgs.sort((a, b) => {
                 const aTa = a.matches('.taImage, img[alt="TA"], [class*="taimage" i]') ? 1 : 0;
@@ -7254,26 +7279,141 @@ Output strictly a JSON object formatted as: {"counts": [count0, count1, count2]}
         }
     }
 
-    function extractImageInlineData(imgEl) {
-        if (!imgEl) return null;
+    function renderDrawableToInlineData(drawable, maxSide = 768) {
+        try {
+            const rawW = drawable.naturalWidth || drawable.width || Math.round(drawable.getBoundingClientRect?.().width || 0);
+            const rawH = drawable.naturalHeight || drawable.height || Math.round(drawable.getBoundingClientRect?.().height || 0);
+            if (!rawW || !rawH) return null;
+            const scale = Math.min(1, maxSide / Math.max(rawW, rawH));
+            const w = Math.max(1, Math.round(rawW * scale));
+            const h = Math.max(1, Math.round(rawH * scale));
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) return null;
+            ctx.drawImage(drawable, 0, 0, w, h);
+            const dataUrl = canvas.toDataURL('image/png');
+            const m = dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/);
+            return m ? { mimeType: m[1], data: m[2] } : null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function fetchCrossOriginImageInlineData(absUrl) {
+        if (!absUrl || !/^https?:/i.test(absUrl)) return Promise.resolve(null);
+        if (fetchedImageInlineCache.has(absUrl)) return Promise.resolve(fetchedImageInlineCache.get(absUrl));
+        if (typeof GM_xmlhttpRequest !== 'function') return Promise.resolve(null);
+
+        return new Promise((resolve) => {
+            let settled = false;
+            const done = (val) => {
+                if (settled) return;
+                settled = true;
+                if (val) {
+                    if (fetchedImageInlineCache.size >= 15) {
+                        const oldest = fetchedImageInlineCache.keys().next().value;
+                        fetchedImageInlineCache.delete(oldest);
+                    }
+                    fetchedImageInlineCache.set(absUrl, val);
+                }
+                resolve(val);
+            };
+
+            let reqHandle = null;
+            try {
+                reqHandle = GM_xmlhttpRequest({
+                    method: 'GET',
+                    url: absUrl,
+                    responseType: 'blob',
+                    timeout: 6000,
+                    onload: (res) => {
+                        activeXhrs.delete(reqHandle);
+                        if (abortRequested || res.status < 200 || res.status >= 300 || !res.response) {
+                            done(null);
+                            return;
+                        }
+                        const blob = res.response;
+                        const blobType = (blob.type || '').toLowerCase();
+                        if (!blobType.startsWith('image/') && blob.size > 4 * 1024 * 1024) {
+                            done(null);
+                            return;
+                        }
+                        // Decode & downscale via ObjectURL -> offscreen Image -> canvas so GIF/SVG/large images become clean PNG
+                        try {
+                            const objUrl = URL.createObjectURL(blob);
+                            const tmpImg = new Image();
+                            tmpImg.onload = () => {
+                                const rendered = renderDrawableToInlineData(tmpImg, 768);
+                                try { URL.revokeObjectURL(objUrl); } catch (e) {}
+                                if (rendered) {
+                                    done(rendered);
+                                    return;
+                                }
+                                // Fallback to raw FileReader if canvas failed
+                                const fr = new FileReader();
+                                fr.onloadend = () => {
+                                    const m = String(fr.result || '').match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/);
+                                    done(m ? { mimeType: m[1], data: m[2] } : null);
+                                };
+                                fr.onerror = () => done(null);
+                                fr.readAsDataURL(blob);
+                            };
+                            tmpImg.onerror = () => {
+                                try { URL.revokeObjectURL(objUrl); } catch (e) {}
+                                const fr = new FileReader();
+                                fr.onloadend = () => {
+                                    const m = String(fr.result || '').match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/);
+                                    done(m ? { mimeType: m[1], data: m[2] } : null);
+                                };
+                                fr.onerror = () => done(null);
+                                fr.readAsDataURL(blob);
+                            };
+                            tmpImg.src = objUrl;
+                        } catch (e) {
+                            done(null);
+                        }
+                    },
+                    onerror: () => { activeXhrs.delete(reqHandle); done(null); },
+                    ontimeout: () => { activeXhrs.delete(reqHandle); done(null); },
+                    onabort: () => { activeXhrs.delete(reqHandle); done(null); }
+                });
+                if (reqHandle) activeXhrs.add(reqHandle);
+            } catch (e) {
+                done(null);
+            }
+        });
+    }
+
+    async function extractImageInlineData(imgEl) {
+        if (!imgEl || abortRequested) return null;
         try {
             if (imgEl.tagName === 'IMG') {
-                const src = imgEl.getAttribute('src') || imgEl.src || '';
-                const m = src.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/);
-                if (m) return { mimeType: m[1], data: m[2] };
+                const rawSrc = imgEl.getAttribute('src') || imgEl.currentSrc || imgEl.src || '';
+                const dataMatch = rawSrc.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/);
+                if (dataMatch) return { mimeType: dataMatch[1], data: dataMatch[2] };
+
+                // Wait briefly if the image is still downloading
+                if (!imgEl.complete) {
+                    const waitStart = Date.now();
+                    while (!abortRequested && !imgEl.complete && (Date.now() - waitStart) < 1500) {
+                        await abortableSleep(100);
+                    }
+                    if (abortRequested) return null;
+                }
             }
-            const w = imgEl.naturalWidth || imgEl.width || Math.round(imgEl.getBoundingClientRect().width);
-            const h = imgEl.naturalHeight || imgEl.height || Math.round(imgEl.getBoundingClientRect().height);
-            if (w > 0 && h > 0) {
-                const canvas = document.createElement('canvas');
-                canvas.width = w;
-                canvas.height = h;
-                const ctx = canvas.getContext('2d');
-                if (ctx) {
-                    ctx.drawImage(imgEl, 0, 0, w, h);
-                    const dataUrl = canvas.toDataURL('image/png');
-                    const m = dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/);
-                    if (m) return { mimeType: m[1], data: m[2] };
+
+            // 1. Fast path: local same-origin / CORS-clean canvas draw
+            const localData = renderDrawableToInlineData(imgEl, 768);
+            if (localData) return localData;
+
+            // 2. Cross-origin CDN fallback (e.g. //cdn.insightexpress.com/...) via GM_xmlhttpRequest
+            if (imgEl.tagName === 'IMG') {
+                const rawUrl = imgEl.currentSrc || imgEl.src || imgEl.getAttribute('src') || '';
+                if (rawUrl) {
+                    const absUrl = new URL(rawUrl, location.href).href;
+                    return await fetchCrossOriginImageInlineData(absUrl);
                 }
             }
         } catch (e) {}
@@ -7285,7 +7425,7 @@ Output strictly a JSON object formatted as: {"counts": [count0, count1, count2]}
         const mode = classifyTextInput(target, promptText, rowLabel);
         let constraints = extractDOMConstraints(target, promptText);
         const promptImageEl = findQuestionImageNearElement(target);
-        const imagePart = extractImageInlineData(promptImageEl);
+        const imagePart = promptImageEl ? await extractImageInlineData(promptImageEl) : null;
 
         const typeValueOnTarget = async (el, valStr, cstr) => {
             if (mode === 'DATE_INPUT') {
@@ -7556,7 +7696,7 @@ Output strictly a JSON object formatted as: {"counts": [count0, count1, count2]}
         return new Promise((resolve, reject) => {
             let contextualPrompt = rowLabel ? `${prompt}\nSpecific Field: ${rowLabel}` : prompt;
             if (imagePart) {
-                contextualPrompt += '\n[QUESTION RENDERED AS IMAGE: Read the exact question inside the attached image carefully and answer THAT exact question directly.]';
+                contextualPrompt += '\n[IMAGE ATTACHED: Examine the attached image carefully (it may show a mascot, logo, product, ad, chart, or text question) and answer the question accurately based on what you see.]';
             }
             let systemInstruction = '';
             let maxTokens = 300;
@@ -8079,7 +8219,7 @@ RULES:
     async function executeMultipleChoice(prompt, choices, stampPrompt = '', targetEl = null) {
         try {
             updateHUD('Deciding option...', 'working');
-            const imagePart = extractImageInlineData(findQuestionImageNearElement(targetEl || choices[0]?.target));
+            const imagePart = await extractImageInlineData(findQuestionImageNearElement(targetEl || choices[0]?.target));
             const selectedIndices = await queryGeminiForChoice(prompt, choices, imagePart);
             if (abortRequested) return;
 
@@ -9039,7 +9179,7 @@ JSON only: {"questionFormat":"...","confidence":"...","steps":[...],"reason":"br
         let parsed = null;
         try {
             const firstNonNav = candidates.find(c => !c.isNavButton)?.el || null;
-            const imagePart = firstNonNav ? extractImageInlineData(findQuestionImageNearElement(firstNonNav)) : null;
+            const imagePart = firstNonNav ? await extractImageInlineData(findQuestionImageNearElement(firstNonNav)) : null;
             const userParts = imagePart
                 ? [{ inlineData: imagePart }, { text: userPrompt }]
                 : [{ text: userPrompt }];
