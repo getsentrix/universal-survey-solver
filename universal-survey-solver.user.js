@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.66
+// @version      1.1.67
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -27,12 +27,45 @@
 (function () {
     'use strict';
 
+    const GM_KEY_CAPTCHA_LOCKOUT = '__gt_captcha_lockout_v1';
     const isSubFrame = (() => {
         try { return window.top !== window.self; } catch (e) { return true; }
     })();
     if (isSubFrame) {
         const frameUrl = `${location.hostname}${location.pathname}`;
-        if (/recaptcha|hcaptcha|turnstile|arkoselabs|funcaptcha|challenges\.cloudflare|doubleclick|googlesyndication|googletagmanager|google-analytics|stripe\.com|paypal\.com|accounts\.google|youtube\.com\/embed/i.test(frameUrl)) {
+        if (/recaptcha/i.test(frameUrl)) {
+            // Passive read-only watcher inside reCAPTCHA bframe to detect "Try again later" (rc-doscaptcha) lockout immediately
+            if (/\/bframe(?:$|\/)/i.test(location.pathname) && typeof GM_setValue === 'function') {
+                let lastNotifiedAt = 0;
+                const checkDosCaptcha = () => {
+                    try {
+                        const header = document.querySelector('.rc-doscaptcha-header, .rc-doscaptcha-body');
+                        if (!header) return false;
+                        const r = header.getBoundingClientRect();
+                        const st = window.getComputedStyle(header);
+                        if (st.display === 'none' || st.visibility === 'hidden' || r.width <= 0 || r.height <= 0) return false;
+                        const txt = (header.innerText || header.textContent || '').trim();
+                        if (/try again later|automated queries|can'?t process your request/i.test(txt)) {
+                            const now = Date.now();
+                            if (now - lastNotifiedAt > 4000) {
+                                lastNotifiedAt = now;
+                                GM_setValue(GM_KEY_CAPTCHA_LOCKOUT, JSON.stringify({ ts: now, reason: 'doscaptcha' }));
+                            }
+                            return true;
+                        }
+                    } catch (e) {}
+                    return false;
+                };
+                if (!checkDosCaptcha()) {
+                    try {
+                        const obs = new MutationObserver(() => { checkDosCaptcha(); });
+                        obs.observe(document.documentElement || document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] });
+                    } catch (e) {}
+                }
+            }
+            return;
+        }
+        if (/hcaptcha|turnstile|arkoselabs|funcaptcha|challenges\.cloudflare|doubleclick|googlesyndication|googletagmanager|google-analytics|stripe\.com|paypal\.com|accounts\.google|youtube\.com\/embed/i.test(frameUrl)) {
             return;
         }
         if (window.innerWidth < 360 || window.innerHeight < 260) {
@@ -47,7 +80,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.66';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.67';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -75,6 +108,7 @@
     const GM_KEY_GAIN_WALL_ALIVE = '__gt_gain_wall_alive_v1';
     const GM_KEY_CLOSE_SURVEY_TABS = '__gt_close_survey_tabs_v1';
     const GM_KEY_GAIN_WALL_RESUME = '__gt_gain_wall_resume_v1';
+    const GM_KEY_REDIRECT_TRAIL = '__gt_redirect_trail_v1';
     const AF_STATE_TTL_MS = 25 * 60 * 1000;
     const AF_HANDOFF_TTL_MS = 120 * 1000;
     const ACTIVE_LOCK_TTL_MS = 12 * 1000;
@@ -341,7 +375,7 @@
             const raw = gmGet(GM_KEY_SESSION_MEM, '');
             if (!raw) return [];
             const store = typeof raw === 'string' ? JSON.parse(raw) : raw;
-            const entry = store && store[location.origin];
+            const entry = (store && Array.isArray(store.items)) ? store : (store && store[location.origin]);
             if (!entry || !Array.isArray(entry.items)) return [];
             if (Date.now() - (entry.ts || 0) > AF_STATE_TTL_MS) return [];
             return entry.items;
@@ -354,27 +388,43 @@
         const q = String(questionText || '').replace(/\s+/g, ' ').trim().slice(0, 44);
         const a = String(answerText || '').replace(/\s+/g, ' ').trim().slice(0, 34);
         if (!q || !a || q.length < 3) return;
+        clearRedirectTrail();
         try {
-            const raw = gmGet(GM_KEY_SESSION_MEM, '');
-            const store = (raw && typeof raw === 'string') ? JSON.parse(raw) : ((raw && typeof raw === 'object') ? raw : {});
-            const prev = (store[location.origin] && Date.now() - (store[location.origin].ts || 0) <= AF_STATE_TTL_MS && Array.isArray(store[location.origin].items))
-                ? store[location.origin].items
-                : [];
+            const prev = readSessionMemory();
             const filtered = prev.filter(it => it.q !== q);
             filtered.push({ q, a });
-            store[location.origin] = { ts: Date.now(), items: filtered.slice(-8) };
-            gmSet(GM_KEY_SESSION_MEM, JSON.stringify(store));
+            gmSet(GM_KEY_SESSION_MEM, JSON.stringify({ ts: Date.now(), items: filtered.slice(-10) }));
         } catch (e) {}
     }
 
     function clearSessionMemory() {
         try {
-            const raw = gmGet(GM_KEY_SESSION_MEM, '');
-            const store = (raw && typeof raw === 'string') ? JSON.parse(raw) : ((raw && typeof raw === 'object') ? raw : {});
-            if (store && store[location.origin]) {
-                delete store[location.origin];
-                gmSet(GM_KEY_SESSION_MEM, JSON.stringify(store));
-            }
+            gmSet(GM_KEY_SESSION_MEM, '');
+        } catch (e) {}
+    }
+
+    function recordRedirectHopAndCheckLoop() {
+        try {
+            const now = Date.now();
+            const key = `${location.origin}${location.pathname}`.toLowerCase();
+            const raw = gmGet(GM_KEY_REDIRECT_TRAIL, '');
+            const parsed = raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : [];
+            const recent = Array.isArray(parsed)
+                ? parsed.filter(h => h && h.key && (now - (h.ts || 0)) <= 25000)
+                : [];
+            recent.push({ key, ts: now });
+            const trimmed = recent.slice(-12);
+            gmSet(GM_KEY_REDIRECT_TRAIL, JSON.stringify(trimmed));
+            const hitsOnCurrent = trimmed.filter(h => h.key === key).length;
+            return hitsOnCurrent >= 3;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    function clearRedirectTrail() {
+        try {
+            gmSet(GM_KEY_REDIRECT_TRAIL, '');
         } catch (e) {}
     }
 
@@ -1233,8 +1283,12 @@
                 if (navEntry && navEntry.type) navType = navEntry.type;
             } catch (e) {}
             if (navType !== 'back_forward') {
+                const startedFromWall = Boolean(handoff.fromOfferWall);
                 clearAutoFarmHandoff();
-                clearSessionMemory();
+                if (startedFromWall) {
+                    clearSessionMemory();
+                    clearRedirectTrail();
+                }
                 writeOriginAfEntry({ active: true, sig: '', count: 0, surveyKey: currentKey });
                 return 'redirect';
             }
@@ -1375,6 +1429,7 @@
         autoFarmActive = false;
         writeAutoFarmFlag(false);
         clearAutoFarmHandoff();
+        clearRedirectTrail();
         releaseActiveTabLock(true);
 
         for (const req of activeXhrs) {
@@ -1509,6 +1564,14 @@
                         }
                     }, 900);
                 });
+
+                // Wake any CAPTCHA wait loop immediately when reCAPTCHA bframe reports rc-doscaptcha ("Try again later")
+                GM_addValueChangeListener(GM_KEY_CAPTCHA_LOCKOUT, (name, oldVal, newVal, remote) => {
+                    if (!newVal || isSubFrame) return;
+                    for (const wake of activeSleepResolvers) {
+                        try { wake(); } catch (e) {}
+                    }
+                });
             }
         } catch (e) {}
     }
@@ -1625,12 +1688,36 @@
         updateHUD('Paused: solve CAPTCHA', 'error');
 
         const startUrl = location.href;
+        const encounterStartedAt = Date.now();
         let clearStreak = 0;
+
+        const hasRecentCaptchaLockout = () => {
+            try {
+                const raw = gmGet(GM_KEY_CAPTCHA_LOCKOUT, '');
+                if (!raw) return false;
+                const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+                const ts = Number(parsed?.ts) || 0;
+                return ts >= (encounterStartedAt - 4000) && (Date.now() - ts) < 60000;
+            } catch (e) {
+                return false;
+            }
+        };
 
         while (autoFarmActive && !abortRequested) {
             if (hasGlobalKillSince(autoFarmStartedAt)) {
                 stopCaptchaAlert();
                 executeLocalHardStop('Stopped: API limit');
+                return 'aborted';
+            }
+            // Instant exit if reCAPTCHA bframe reported "Try again later" (rc-doscaptcha)
+            if (hasRecentCaptchaLockout()) {
+                try { gmSet(GM_KEY_CAPTCHA_LOCKOUT, ''); } catch (e) {}
+                stopCaptchaAlert();
+                if (isTrueAutoEnabled()) {
+                    returnToWallForTrueAuto('CAPTCHA locked out', 'error');
+                    return 'closed';
+                }
+                triggerAbort('Stopped: CAPTCHA locked out', 'error');
                 return 'aborted';
             }
             // If user toggled "Pause on CAPTCHA" OFF while True Auto is ON, honor it immediately
@@ -2412,8 +2499,11 @@
     function startAutoFarm(resumeMode = false) {
         const isRedirect = resumeMode === 'redirect';
         const isResume = Boolean(resumeMode);
-        if (!isResume || isRedirect) {
+        if (!isResume) {
             clearSessionMemory();
+            clearRedirectTrail();
+            writeReloadStuckState('', 0);
+        } else if (isRedirect) {
             writeReloadStuckState('', 0);
         }
         autoFarmActive = true;
@@ -2968,6 +3058,18 @@
         try {
             const isRedirect = resumeMode === 'redirect';
             const isResume = Boolean(resumeMode);
+            if (isRedirect && !isOfferWallPage()) {
+                if (recordRedirectHopAndCheckLoop()) {
+                    clearRedirectTrail();
+                    clearSessionMemory();
+                    if (isTrueAutoEnabled()) {
+                        returnToWallForTrueAuto('redirect loop', 'error', { force: true, closeTab: true });
+                    } else {
+                        triggerAbort('Stopped: redirect loop', 'error');
+                    }
+                    return;
+                }
+            }
             if (isRedirect) {
                 updateHUD('Redirected: Auto-Farm...', 'farming');
                 await abortableSleep(randomBetween(SPD.reloadResume[0], SPD.reloadResume[1]));
@@ -3022,7 +3124,10 @@
                     sameSignatureClicks = 0;
                     emptyIdleTicks = 0;
                     lastRandomPauseAt = 0;
-                    clearSessionMemory();
+                    if (isOfferWallPage()) {
+                        clearSessionMemory();
+                        clearRedirectTrail();
+                    }
                     writeReloadStuckState('', 0);
                     updateHUD('New survey: Auto-Farm...', 'farming');
                     await abortableSleep(randomBetween(SPD.reloadResume[0], SPD.reloadResume[1]));
@@ -6549,7 +6654,9 @@ Return the exact best option text for your persona.`;
                 clientX: x, clientY: y, pageX: x + window.scrollX, pageY: y + window.scrollY
             });
 
-            await movePointerWithTrajectory(startX, midY, rangeEl);
+            mouseX = startX;
+            mouseY = midY;
+            await abortableSleep(randomBetween(24, 52));
             if (abortRequested) return;
             try { rangeEl.dispatchEvent(new PointerEvent('pointerdown', mkMouseOpts(startX, midY))); } catch (e) {}
             try { rangeEl.dispatchEvent(new MouseEvent('mousedown', mkMouseOpts(startX, midY))); } catch (e) {}
@@ -7801,41 +7908,6 @@ RULES:
         });
     }
 
-    async function movePointerWithTrajectory(targetX, targetY, hoverTarget) {
-        if (abortRequested) return;
-        const startX = (typeof mouseX === 'number' && !isNaN(mouseX)) ? mouseX : window.innerWidth * 0.4;
-        const startY = (typeof mouseY === 'number' && !isNaN(mouseY)) ? mouseY : window.innerHeight * 0.5;
-        const dist = Math.hypot(targetX - startX, targetY - startY);
-        const steps = dist < 25 ? 2 : Math.min(8, Math.max(4, Math.round(dist / 140)));
-        const arcOffset = (Math.random() - 0.5) * Math.min(34, dist * 0.14);
-        const docTarget = hoverTarget || document.elementFromPoint(targetX, targetY) || document.body;
-
-        for (let i = 1; i <= steps; i++) {
-            if (abortRequested) return;
-            const t = i / steps;
-            const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
-            const arc = Math.sin(t * Math.PI) * arcOffset;
-            const px = Math.round((startX + (targetX - startX) * eased + arc * 0.5) * 10) / 10;
-            const py = Math.round((startY + (targetY - startY) * eased + arc) * 10) / 10;
-            mouseX = px;
-            mouseY = py;
-            const moveTarget = document.elementFromPoint(px, py) || docTarget;
-            if (moveTarget && !isHudElement(moveTarget)) {
-                try { moveTarget.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, composed: true, clientX: px, clientY: py })); } catch (e) {}
-                try { moveTarget.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, composed: true, clientX: px, clientY: py })); } catch (e) {}
-            }
-            await abortableSleep(randomBetween(8, 18));
-        }
-
-        if (abortRequested || !docTarget) return;
-        const hoverOpts = { bubbles: true, cancelable: true, composed: true, clientX: targetX, clientY: targetY };
-        try { docTarget.dispatchEvent(new PointerEvent('pointerover', hoverOpts)); } catch (e) {}
-        try { docTarget.dispatchEvent(new MouseEvent('mouseover', hoverOpts)); } catch (e) {}
-        try { docTarget.dispatchEvent(new PointerEvent('pointerenter', Object.assign({}, hoverOpts, { bubbles: false }))); } catch (e) {}
-        try { docTarget.dispatchEvent(new MouseEvent('mouseenter', Object.assign({}, hoverOpts, { bubbles: false }))); } catch (e) {}
-        await abortableSleep(randomBetween(36, 86));
-    }
-
     async function triggerNativeClick(target, input, label = null, desiredChecked = true) {
         if (abortRequested) return;
         const resolvedLabel = label || findLabelForInput(input);
@@ -7873,7 +7945,9 @@ RULES:
         if (!input && primaryNode.tagName === 'BUTTON') {
             clickNode = primaryNode;
         }
-        await movePointerWithTrajectory(cx, cy, clickNode);
+        mouseX = cx;
+        mouseY = cy;
+        await abortableSleep(randomBetween(20, 48));
         if (abortRequested) return;
 
         const mouseOpts = { bubbles: true, cancelable: true, composed: true, clientX: cx, clientY: cy };
