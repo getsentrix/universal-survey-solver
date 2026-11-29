@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.63
+// @version      1.1.64
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -21,9 +21,6 @@
 // @grant        unsafeWindow
 // @connect      generativelanguage.googleapis.com
 // @connect      update.greasyfork.org
-// @connect      dpaste.org
-// @connect      paste.rs
-// @connect      dpaste.com
 // @run-at       document-idle
 // ==/UserScript==
 
@@ -50,7 +47,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.63';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.64';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -512,33 +509,11 @@
             if (!isOnWelcomePage()) return;
             exportSelfHealLogFile(false);
         });
-        window.addEventListener('gt:upload-self-heal-logs', async () => {
-            if (!isOnWelcomePage()) return;
-            const logs = readSelfHealLogs();
-            if (!logs.length) {
-                window.dispatchEvent(new CustomEvent('gt:self-heal-logs-uploaded', {
-                    detail: { ok: false, error: 'No logs saved yet.' }
-                }));
-                return;
-            }
-            try {
-                const text = formatSelfHealLogsText(logs);
-                const result = await uploadSelfHealLogsToPaste(text);
-                window.dispatchEvent(new CustomEvent('gt:self-heal-logs-uploaded', {
-                    detail: { ok: true, url: result.url, provider: result.provider, count: logs.length }
-                }));
-            } catch (err) {
-                window.dispatchEvent(new CustomEvent('gt:self-heal-logs-uploaded', {
-                    detail: { ok: false, error: err?.message || 'Upload failed.' }
-                }));
-            }
-        });
         window.addEventListener('gt:clear-self-heal-logs', () => {
             if (!isOnWelcomePage()) return;
             try { gmSet(GM_KEY_SELF_HEAL_LOGS, '[]'); } catch (e) {}
             try { gmSet(GM_KEY_SELF_HEAL_TRY, ''); } catch (e) {}
             selfHealTriedSigs.clear();
-            cachedPasteUpload = { sig: '', url: '', provider: '' };
             publishStatus();
             window.dispatchEvent(new CustomEvent('gt:self-heal-logs-cleared', { detail: { ok: true } }));
         });
@@ -8333,96 +8308,6 @@ RULES:
         }).join('\n');
     }
 
-    let cachedPasteUpload = { sig: '', url: '', provider: '' };
-
-    function postTextViaGm(opts) {
-        return new Promise((resolve, reject) => {
-            try {
-                GM_xmlhttpRequest({
-                    method: 'POST',
-                    url: opts.url,
-                    headers: opts.headers || {},
-                    data: opts.data,
-                    timeout: opts.timeout || 10000,
-                    onload: (res) => resolve(res),
-                    onerror: () => reject(new Error('Network error')),
-                    ontimeout: () => reject(new Error('Request timed out'))
-                });
-            } catch (e) {
-                reject(e);
-            }
-        });
-    }
-
-    async function uploadSelfHealLogsToPaste(logText) {
-        const cleanText = String(logText || '').trim();
-        if (!cleanText) throw new Error('No logs available to upload.');
-        const sig = `${cleanText.length}:${cleanText.slice(0, 64)}:${cleanText.slice(-64)}`;
-        if (cachedPasteUpload.sig === sig && cachedPasteUpload.url) {
-            return { url: cachedPasteUpload.url, provider: cachedPasteUpload.provider };
-        }
-
-        const providers = [
-            {
-                name: 'dpaste.org',
-                run: async () => {
-                    const body = `format=url&expires=604800&content=${encodeURIComponent(cleanText)}`;
-                    const res = await postTextViaGm({
-                        url: 'https://dpaste.org/api/',
-                        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                        data: body
-                    });
-                    if (res.status < 200 || res.status >= 300) throw new Error(`HTTP ${res.status}`);
-                    const url = String(res.responseText || '').trim().replace(/^"|"$/g, '');
-                    if (!/^https?:\/\/dpaste\.org\/[A-Za-z0-9_-]+/i.test(url)) throw new Error('Invalid URL');
-                    return url;
-                }
-            },
-            {
-                name: 'paste.rs',
-                run: async () => {
-                    const res = await postTextViaGm({
-                        url: 'https://paste.rs/',
-                        headers: { 'Content-Type': 'text/plain; charset=utf-8' },
-                        data: cleanText
-                    });
-                    if (res.status !== 201 && res.status !== 206 && (res.status < 200 || res.status >= 300)) {
-                        throw new Error(`HTTP ${res.status}`);
-                    }
-                    const url = String(res.responseText || '').trim();
-                    if (!/^https?:\/\/paste\.rs\/[A-Za-z0-9_-]+/i.test(url)) throw new Error('Invalid URL');
-                    return url;
-                }
-            },
-            {
-                name: 'dpaste.com',
-                run: async () => {
-                    const body = `expiry_days=7&content=${encodeURIComponent(cleanText)}`;
-                    const res = await postTextViaGm({
-                        url: 'https://dpaste.com/api/v2/',
-                        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                        data: body
-                    });
-                    if (res.status < 200 || res.status >= 300) throw new Error(`HTTP ${res.status}`);
-                    const url = String(res.responseText || '').trim();
-                    if (!/^https?:\/\/dpaste\.com\/[A-Za-z0-9_-]+/i.test(url)) throw new Error('Invalid URL');
-                    return url;
-                }
-            }
-        ];
-
-        let lastErr = null;
-        for (const p of providers) {
-            try {
-                const url = await p.run();
-                cachedPasteUpload = { sig, url, provider: p.name };
-                return { url, provider: p.name };
-            } catch (err) {
-                lastErr = err;
-            }
-        }
-        throw new Error(lastErr?.message || 'All paste hosts failed.');
-    }
 
     function exportSelfHealLogFile(notifyIfEmpty = false) {
         if (!isOnWelcomePage()) return;
