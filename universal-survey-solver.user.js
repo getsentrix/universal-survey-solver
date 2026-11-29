@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.80
+// @version      1.1.81
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -81,7 +81,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.80';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.81';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -111,7 +111,8 @@
     const GM_KEY_GAIN_WALL_RESUME = '__gt_gain_wall_resume_v1';
     const GM_KEY_REDIRECT_TRAIL = '__gt_redirect_trail_v1';
     const GM_KEY_REROUTE_STREAK = '__gt_reroute_streak_v1';
-    const MAX_CONSECUTIVE_REROUTES = 5;
+    const GM_KEY_SCREENOUT_COOLDOWN = '__gt_screenout_cooldown_v1';
+    const MAX_CONSECUTIVE_REROUTES = 2;
     const AF_STATE_TTL_MS = 25 * 60 * 1000;
     const AF_HANDOFF_TTL_MS = 120 * 1000;
     const ACTIVE_LOCK_TTL_MS = 12 * 1000;
@@ -399,6 +400,7 @@
             const filtered = prev.filter(it => it.q !== q);
             filtered.push({ q, a });
             gmSet(GM_KEY_SESSION_MEM, JSON.stringify({ ts: Date.now(), items: filtered.slice(-10) }));
+            if (filtered.length >= 4) clearScreenoutCooldown();
         } catch (e) {}
     }
 
@@ -453,6 +455,48 @@
 
     function clearRerouteStreak() {
         try { gmSet(GM_KEY_REROUTE_STREAK, ''); } catch (e) {}
+    }
+
+    function readScreenoutCooldownState() {
+        try {
+            const raw = gmGet(GM_KEY_SCREENOUT_COOLDOWN, '');
+            if (!raw) return { until: 0, streak: 0, ts: 0 };
+            const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+            if (!parsed || (Date.now() - (parsed.ts || 0)) > 15 * 60 * 1000) {
+                return { until: 0, streak: 0, ts: 0 };
+            }
+            return {
+                until: Number(parsed.until) || 0,
+                streak: Number(parsed.streak) || 0,
+                ts: Number(parsed.ts) || 0
+            };
+        } catch (e) {
+            return { until: 0, streak: 0, ts: 0 };
+        }
+    }
+
+    function recordScreenoutCooldown(reason = '') {
+        try {
+            if (/finished|complete/i.test(String(reason || ''))) {
+                gmSet(GM_KEY_SCREENOUT_COOLDOWN, '');
+                return;
+            }
+            const prev = readScreenoutCooldownState();
+            const nextStreak = Math.min(6, (prev.streak || 0) + 1);
+            // 8-15s base cooldown after a screenout, scaling gently up to 24s on consecutive screenouts
+            const baseMs = randomBetween(8000, 15000);
+            const extraMs = nextStreak >= 3 ? Math.min(9000, (nextStreak - 2) * 3000) : 0;
+            const now = Date.now();
+            gmSet(GM_KEY_SCREENOUT_COOLDOWN, JSON.stringify({
+                until: now + baseMs + extraMs,
+                streak: nextStreak,
+                ts: now
+            }));
+        } catch (e) {}
+    }
+
+    function clearScreenoutCooldown() {
+        try { gmSet(GM_KEY_SCREENOUT_COOLDOWN, ''); } catch (e) {}
     }
 
     function buildConsistencySystemPrefix() {
@@ -1243,7 +1287,7 @@
 
                 const effMins = mins > 0 ? mins : 12;
                 const cpm = reward / effMins;
-                const score = cpm + (stars * 2);
+                const score = Math.min(cpm, 160) + (stars * 18);
                 cards.push({ el, id, text: txt, score, cpm, isGainCard: true, isPrime, mins, stars, reward });
             }
         }
@@ -1654,6 +1698,7 @@
         console.warn(`[Survey Solver] True Auto exit: reason="${reason}", url="${location.href}"`);
         triggerAbort(shouldReturnToWall ? `True Auto (${reason}) -> gain.gg` : `Stopped: ${reason}`, msgType);
         if (!shouldReturnToWall) return false;
+        recordScreenoutCooldown(reason);
         try {
             const gainWallAlreadyOpen = hasLiveGainWallTabElsewhere();
             const dashboardUrl = 'https://gain.gg/surveys';
@@ -3255,6 +3300,7 @@
             let emptyIdleTicks = 0;
             let loadingWaitTicks = 0;
             let gainWallScanPass = 0;
+            let pageEnteredAt = Date.now();
 
             while (autoFarmActive && !abortRequested) {
                 if (hasGlobalKillSince(autoFarmStartedAt)) {
@@ -3294,6 +3340,7 @@
                     emptyIdleTicks = 0;
                     loadingWaitTicks = 0;
                     lastRandomPauseAt = 0;
+                    pageEnteredAt = Date.now();
                     if (isOfferWallPage()) {
                         clearSessionMemory();
                         clearRedirectTrail();
@@ -3389,6 +3436,21 @@
                         continue;
                     }
 
+                    // Honor brief post-screenout cooldown so routers don't flag rapid-fire retries as bot loops
+                    const cdState = readScreenoutCooldownState();
+                    if (cdState.until > Date.now()) {
+                        while (!abortRequested && autoFarmActive && isOfferWallPage()) {
+                            const remMs = cdState.until - Date.now();
+                            if (remMs <= 0) break;
+                            heartbeatGainWallAlive();
+                            heartbeatActiveTabLock('offerwall');
+                            updateHUD(`Cooldown (${Math.ceil(remMs / 1000)}s)...`, 'info');
+                            await abortableSleep(Math.min(1000, remMs));
+                        }
+                        if (abortRequested || !autoFarmActive) return;
+                        continue;
+                    }
+
                     const cards = findOfferWallSurveyCards(roots);
                     if (cards.length > 0) {
                         const recentIds = new Set(readRecentPickedSurveys().map(it => it.id));
@@ -3396,29 +3458,32 @@
                         let available = [];
                         if (isGainWall) {
                             const unpicked = cards.filter(c => !recentIds.has(c.id));
-                            // Pass 0: Prime Surveys with reasonable time (5-25m) and solid pay (>=200 coins, >=25 coins/min)
+                            // Pass 0: Prime Surveys with >=3.5★ rating, reasonable time (5-25m), and solid pay (>=200c, >=20c/m)
                             const tier1Prime = unpicked.filter(c =>
                                 c.isPrime &&
+                                (c.stars || 0) >= 3.5 &&
                                 c.mins >= 5 && c.mins <= 25 &&
                                 c.reward >= 200 &&
-                                (c.cpm || 0) >= 25
+                                (c.cpm || 0) >= 20
                             );
                             if (tier1Prime.length > 0) {
                                 available = tier1Prime;
                             } else if (gainWallScanPass >= 1) {
-                                // Pass 1: Broader Prime Surveys (4-30m, >=100 coins) still prioritized over CPX/others
+                                // Pass 1: Prime Surveys with >=3★ rating (4-30m, >=100c) still prioritized over unrated/low-star & CPX
                                 const tier2Prime = unpicked.filter(c =>
                                     c.isPrime &&
+                                    (c.stars || 0) >= 3 &&
                                     c.mins >= 4 && c.mins <= 30 &&
                                     c.reward >= 100
                                 );
                                 if (tier2Prime.length > 0) {
                                     available = tier2Prime;
                                 } else if (gainWallScanPass >= 2) {
-                                    // Pass 2: Fallback to other providers with reasonable time (4-30m) & pay
-                                    const fallbackGood = unpicked.filter(c => c.mins >= 4 && c.mins <= 30 && c.reward >= 150 && (c.cpm || 0) >= 20);
+                                    // Pass 2: Remaining Prime Surveys first, then 3.5★+ fallback providers, then general reasonable window
+                                    const tier3Prime = unpicked.filter(c => c.isPrime && c.mins >= 4 && c.mins <= 30 && c.reward >= 100);
+                                    const fallbackStarred = unpicked.filter(c => (c.stars || 0) >= 3.5 && c.mins >= 4 && c.mins <= 30 && c.reward >= 150);
                                     const fallbackWindow = unpicked.filter(c => c.mins >= 4 && c.mins <= 30 && c.reward >= 100);
-                                    available = fallbackGood.length > 0 ? fallbackGood : (fallbackWindow.length > 0 ? fallbackWindow : unpicked);
+                                    available = tier3Prime.length > 0 ? tier3Prime : (fallbackStarred.length > 0 ? fallbackStarred : (fallbackWindow.length > 0 ? fallbackWindow : unpicked));
                                 }
                             }
                         } else {
@@ -3431,16 +3496,16 @@
                                 .find(b => isElementVisible(b) && !b.disabled && !isHudElement(b));
                             if (nextPageBtn) {
                                 const pageInd = queryAllInRoots(roots, '[class*="pageIndicator" i]').find(el => isElementVisible(el))?.textContent?.trim() || '';
-                                const passLabel = gainWallScanPass === 0 ? 'best Prime' : (gainWallScanPass === 1 ? 'Prime' : 'fallback');
+                                const passLabel = gainWallScanPass === 0 ? '3.5★+ Prime' : (gainWallScanPass === 1 ? '3★+ Prime' : 'fallback');
                                 updateHUD(pageInd ? `Scanning ${passLabel} (${pageInd})...` : `Scanning ${passLabel}...`, 'farming');
                                 await triggerNativeClick(nextPageBtn, null, null);
                                 await abortableSleep(randomBetween(650, 1050));
                                 continue;
                             }
-                            // Reached last page — rewind to page 1 and advance priority pass (0 -> 1 broader Prime -> 2 other providers)
+                            // Reached last page — rewind to page 1 and advance priority pass (0 -> 1 3★+ Prime -> 2 fallback)
                             if (gainWallScanPass < 2) {
                                 gainWallScanPass++;
-                                updateHUD(gainWallScanPass === 1 ? 'Rewinding for Prime Surveys...' : 'Rewinding for fallback...', 'farming');
+                                updateHUD(gainWallScanPass === 1 ? 'Rewinding for 3★+ Prime...' : 'Rewinding for fallback...', 'farming');
                             } else {
                                 gainWallScanPass = 0;
                                 updateHUD('No eligible surveys; waiting...', 'info');
@@ -3459,7 +3524,7 @@
                             continue;
                         }
 
-                        // Always rank Prime Surveys strictly ahead of non-Prime, then best coins/min score, then higher reward
+                        // Always rank Prime Surveys strictly ahead of non-Prime, then balanced star+CPM score, then higher reward
                         available.sort((a, b) => {
                             if (Boolean(b.isPrime) !== Boolean(a.isPrime)) return b.isPrime ? 1 : -1;
                             if (b.score !== a.score) return b.score - a.score;
@@ -3468,8 +3533,9 @@
                         gainWallScanPass = 0;
                         const chosen = available[0];
                         markSurveyPicked(chosen.id);
+                        const starTag = chosen.stars ? `${chosen.stars}★ ` : '';
                         const pickTag = chosen.isGainCard
-                            ? `${chosen.isPrime ? 'Prime' : 'Survey'} ${Math.round(chosen.reward || 0)}c/${chosen.mins || '?'}m`
+                            ? `${chosen.isPrime ? 'Prime' : 'Survey'} ${starTag}${Math.round(chosen.reward || 0)}c/${chosen.mins || '?'}m`
                             : 'survey';
                         updateHUD(`Picking ${pickTag}...`, 'farming');
                         await abortableSleep(randomBetween(700, 1200));
@@ -3997,7 +4063,11 @@
                 }
                 writeReloadStuckState(lastStuckSignature, sameSignatureClicks);
 
-                // 4. Guaranteed settle break before clicking Next (always pauses cleanly after answering or retrying)
+                // 4. Guaranteed settle break + minimum human page dwell floor (prevents _ptime speeder screenouts)
+                const isHeavyGridPage = postBlocks.some(b => ['matrix_grid', 'card_rating', 'rank_sort', 'number_grid'].includes(b.type)) || postBlocks.length >= 3;
+                const minPageDwellMs = isHeavyGridPage
+                    ? randomBetween(6000, 8500)
+                    : (solvedAnyOnPage ? randomBetween(3500, 5200) : randomBetween(1800, 2800));
                 if (isCpxResearchHost()) {
                     const cpxNextMs = solvedAnyOnPage ? randomBetween(2200, 3600) : randomBetween(1300, 2100);
                     updateHUD('CPX: pacing...', 'farming');
@@ -4014,6 +4084,13 @@
                         await abortableSleep(preNextDelay);
                         if (abortRequested || !autoFarmActive) return;
                     }
+                }
+                const elapsedOnPage = Date.now() - pageEnteredAt;
+                if (elapsedOnPage < minPageDwellMs) {
+                    const remainDwell = minPageDwellMs - elapsedOnPage;
+                    updateHUD(`Pacing (${(remainDwell / 1000).toFixed(1)}s)...`, 'farming');
+                    await abortableSleep(remainDwell);
+                    if (abortRequested || !autoFarmActive) return;
                 }
 
                 if (isOtherTabLockActive()) {
@@ -4036,6 +4113,7 @@
                 if (changed) {
                     lastStuckSignature = '';
                     sameSignatureClicks = 0;
+                    pageEnteredAt = Date.now();
                     writeReloadStuckState('', 0);
                     const didPostPause = await maybeRandomHumanPause(RANDOM_PAUSE.chanceAfterTransition, 'Auto-Farm: pausing...', 'farming');
                     if (abortRequested || !autoFarmActive) return;
@@ -6914,9 +6992,9 @@ Return the exact best option text for your persona.`;
             }).join('\n');
 
             const userContent = `${header}${formatted}`;
-            const systemInstruction = `${buildConsistencySystemPrefix()}Answer ${llmItems.length} survey Qs (S=1 idx, M=1-2 realistic idxs). Obey trap/attention checks. Match persona/prior answers. Avoid Other/None if brands exist. Vary rating scales mid-positive (not always 0). JSON only: {"answers":[[idx],...]}`;
+            const systemInstruction = `${buildConsistencySystemPrefix()}Answer ${llmItems.length} survey Qs (S=1 idx, M=2-4 realistic mainstream idxs unless factual/capped). Obey trap/attention checks. Match persona/prior answers. SCREENER RULES: (1) On industry-exclusion Qs (do you/household work in market research, advertising, marketing, PR, media, journalism), ALWAYS pick "None of the above"/"No". (2) On non-trap qualifier Qs (primary shopper, household decision-maker, recent product/category user/buyer), lean toward qualifying answers ("Yes", primary/shared decision-maker, regular use) without contradicting persona/prior answers. Avoid Other/None when real brands/items exist. Vary rating scales mid-positive (not always 0). JSON only: {"answers":[[idx],...]}`;
 
-            const maxTokens = Math.max(120, llmItems.length * 16 + 40);
+            const maxTokens = Math.max(140, llmItems.length * 20 + 50);
             const res = await callGeminiJSON(userContent, systemInstruction, maxTokens);
             if (abortRequested) return solved;
 
@@ -8780,7 +8858,7 @@ RULES:
             const choicesFormatted = choices.map((c, i) => `${i}:${c.text.slice(0, 90)}`).join('\n');
             const userContent = `Q: ${String(prompt || '').slice(0, 420)}${imagePart ? '\n[See attached image]' : ''}\nOpts:\n${choicesFormatted}`;
 
-            const systemInstruction = `${buildConsistencySystemPrefix()}Survey ${isMultiSelect ? 'MULTI (1-2 realistic idxs, exact for factual)' : 'SINGLE (1 idx)'}. Obey trap/attention checks. Match persona/prior answers. Avoid Other/None if brands exist. Vary scales mid-positive (not always 0). JSON only: {"selected":[idx]}`;
+            const systemInstruction = `${buildConsistencySystemPrefix()}Survey ${isMultiSelect ? 'MULTI (2-4 realistic mainstream idxs unless capped/factual)' : 'SINGLE (1 idx)'}. Obey trap/attention checks. Match persona/prior answers. SCREENER RULES: (1) On industry-exclusion Qs (do you/household work in market research, advertising, marketing, PR, media, journalism), ALWAYS pick "None of the above"/"No". (2) On non-trap qualifier Qs (primary shopper, decision-maker, recent buyer/user of a category), lean toward qualifying answers ("Yes", primary/shared decision-maker, regular use) without contradicting persona/prior answers. Avoid Other/None when real brands/items exist. Vary scales mid-positive (not always 0). JSON only: {"selected":[idx]}`;
 
             const userParts = imagePart
                 ? [{ inlineData: imagePart }, { text: userContent }]
@@ -8791,7 +8869,7 @@ RULES:
                 systemInstruction: { parts: [{ text: systemInstruction }] },
                 generationConfig: {
                     temperature: 0.35,
-                    maxOutputTokens: 80,
+                    maxOutputTokens: 96,
                     responseMimeType: "application/json"
                 }
             };
