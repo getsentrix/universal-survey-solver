@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.65
+// @version      1.1.66
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -47,7 +47,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.65';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.66';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -4003,8 +4003,8 @@
         } catch (e) {}
         const combined = parts.join(' ').trim();
         const isMarkedInvalid = el.getAttribute('aria-invalid') === 'true' ||
-            /\b(error|invalid)\b/i.test(typeof el.className === 'string' ? el.className : '');
-        if (combined && (isMarkedInvalid || /\b(maximum|minimum|at\s+least|at\s+most|no\s+more\s+than|up\s+to|exact(?:ly)?|box(?:es)?|you\s+checked|allowed|characters?|chars?|words?|required|invalid|too\s+(?:long|short))\b/i.test(combined))) {
+            /\b(error|invalid|FailedValidation)\b/i.test(typeof el.className === 'string' ? el.className : '');
+        if (combined && (isMarkedInvalid || /\b(maximum|minimum|at\s+least|at\s+most|no\s+more\s+than|up\s+to|exact(?:ly)?|box(?:es)?|you\s+checked|allowed|characters?|chars?|words?|required|invalid|valid\s+number|enter\s+(?:a\s+)?(?:valid\s+)?number|too\s+(?:long|short))\b/i.test(combined))) {
             return combined;
         }
         return isMarkedInvalid ? 'Field marked invalid' : '';
@@ -4250,8 +4250,16 @@
 
     function isSpecifyInput(inp) {
         if (!inp) return false;
-        const idName = `${inp.id || ''} ${inp.name || ''} ${typeof inp.className === 'string' ? inp.className : ''}`;
-        if (/(?:~TEXT$|_text$|_oe$|_sp$|_other$|otherText|txtOther|other_?input|other_?specify|specify_?other|open[-_]?end[-_]?other|cm-other-specify)/i.test(idName)) {
+        const qOuter = inp.closest?.('.QuestionOuter');
+        if (qOuter && qOuter.classList.contains('TE') && !qOuter.querySelector('input[type="radio"], input[type="checkbox"]')) {
+            return false;
+        }
+        const rawIdName = `${inp.id || ''} ${inp.name || ''}`.trim();
+        if (/(?:~\d+~TEXT)/i.test(rawIdName)) {
+            return true;
+        }
+        const idName = `${rawIdName} ${typeof inp.className === 'string' ? inp.className : ''}`;
+        if (/(?:_text$|_oe$|_sp$|_other$|otherText|txtOther|other_?input|other_?specify|specify_?other|open[-_]?end[-_]?other|cm-other-specify)/i.test(idName)) {
             return true;
         }
 
@@ -6847,7 +6855,8 @@ Output strictly a JSON object formatted as: {"counts": [count0, count1, count2]}
     }
 
     function classifyTextInput(input, promptText, rowLabel) {
-        const fullContext = `${promptText} ${rowLabel} ${input.getAttribute('placeholder') || ''} ${input.getAttribute('aria-label') || ''}`.toLowerCase();
+        const valErr = getFieldValidationErrorText(input) || '';
+        const fullContext = `${promptText} ${rowLabel} ${valErr} ${input.getAttribute('placeholder') || ''} ${input.getAttribute('aria-label') || ''}`.toLowerCase();
         const typeAttr = (input.getAttribute('type') || 'text').toLowerCase();
         const inputMode = (input.getAttribute('inputmode') || '').toLowerCase();
         const maxLen = parseInt(input.getAttribute('maxlength'), 10) || 0;
@@ -6859,7 +6868,7 @@ Output strictly a JSON object formatted as: {"counts": [count0, count1, count2]}
 
         if (typeAttr === 'number' || inputMode === 'numeric' || isNumberQuestionContainer ||
             /\d+\s*[+\-*×÷/]\s*\d+\s*=|\b(?:mathematical\s+equation|solve\s+(?:the\s+|this\s+)?(?:math|equation)|what\s+is\s+\d+\s*(?:plus|minus|times|divided\s+by)\s*\d+)\b/i.test(fullContext) ||
-            /\b(zip\s*code|postal|how old|your age|birth\s*year|enter a number|enter number|phone\s*number|how many|how much)\b/i.test(fullContext) ||
+            /\b(zip\s*code|postal|how\s+old|(?:your|their|his|her|child(?:'s)?|kid(?:'s)?|spouse(?:'s)?|partner(?:'s)?)\s+age|what\s+is\s+(?:your|their|his|her|the)?\s*age|age\s+in\s+years|birth\s*year|enter\s+(?:a\s+)?(?:valid\s+|whole\s+)?number|valid\s+number|numbers?\s+only|numeric\s+value|phone\s*number|how\s+many|how\s+much)\b/i.test(fullContext) ||
             (sizeAttr > 0 && sizeAttr <= 5 && /\b(number|age|year|count|total|score|rating|sum|equation|math|\d+)\b/i.test(fullContext))) {
             return 'NUMERIC_SINGLE';
         }
@@ -7201,7 +7210,7 @@ Output strictly a JSON object formatted as: {"counts": [count0, count1, count2]}
                 if (constraints.inputSize > 0 && constraints.inputSize <= 6) {
                     contextualPrompt += `\n[INPUT BOX SIZE: ${constraints.inputSize} chars wide — output a single integer fitting within ${constraints.inputSize} digits]`;
                 }
-                systemInstruction = `${personaPrefix}Output ONLY a single realistic whole integer matching the question and your persona (e.g. math answer, age, 5-digit ZIP, count, or dollar amount). No letters, no punctuation, no words.`;
+                systemInstruction = `${personaPrefix}Output ONLY a single realistic whole integer (e.g. math answer, age, child age like 7, 5-digit ZIP, count, or dollar amount). Even if your persona says none/no children, still output a realistic valid positive integer when the field requires a number. No letters, no punctuation, no words.`;
                 maxTokens = 20;
                 temp = 0.1;
             } else if (mode === 'NUMERIC_SCALE') {
