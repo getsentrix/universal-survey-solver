@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.78
+// @version      1.1.79
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -81,7 +81,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.78';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.79';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -4679,11 +4679,11 @@
     function isNoAnswerOptOutToggle(t) {
         if (!t) return false;
         const sig = `${t.id || ''} ${t.name || ''} ${typeof t.className === 'string' ? t.className : ''}`;
-        if (t.classList?.contains('no-answer') || t.classList?.contains('exclusive')) return true;
-        if (/(?:^|[\s_.-])(?:v2_na|na|dk|dontknow|no[-_]?answer|opt[-_]?out|none[-_]?of)(?:$|[\s_.-])/i.test(sig)) return true;
+        if (t.classList?.contains('no-answer') || t.classList?.contains('exclusive') || t.classList?.contains('q-btn-excl')) return true;
+        if (/(?:^|[\s_.-])(?:v2_na|na|dk|dontknow|no[-_]?answer|opt[-_]?out|none[-_]?of|btn-excl)(?:$|[\s_.-])/i.test(sig)) return true;
         const lbl = findLabelForInput(t);
         const lblText = (lbl?.innerText || t.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
-        if (/^(?:i\s+don'?t\s+(?:know|live|have|use|own|recall|remember)|prefer\s+not\s+to|not\s+applicable|n\/a|none\s+of\s+the\s+above|decline\s+to|no\s+answer|skip\b)/i.test(lblText)) {
+        if (/^(?:(?:i\s+)?don['’]?t\s+(?:know|live|have|use|own|recall|remember)|prefer\s+not\s+to|not\s+applicable|n\/a|none\s+of\s+the\s+above|decline\s+to|no\s+answer|skip\b)/i.test(lblText)) {
             return true;
         }
         return false;
@@ -4808,24 +4808,37 @@
         if (!inp || inp.tagName !== 'INPUT' || inp.disabled || inp.readOnly) return false;
         const typeAttr = (inp.getAttribute('type') || 'text').toLowerCase();
         if (!['text', 'search', ''].includes(typeAttr)) return false;
+        if (inp.closest('header, nav, footer, [role="banner"], [role="navigation"], [role="search"], .bs-searchbox, .select2-search')) return false;
 
-        // Explicit Prime Surveys async-answer search widget
-        if (inp.matches('[data-test-id="ps-async-answer-input-input"]') || inp.closest('.async-answer, [data-test-id="ps-async-answer-input"]')) {
+        // 1. Explicit Prime Surveys async-answer & Angular smarttext typeahead widgets
+        if (
+            inp.matches('[data-test-id="ps-async-answer-input-input"]') ||
+            inp.closest('.async-answer, [data-test-id="ps-async-answer-input"], app-question-smarttext')
+        ) {
             return true;
         }
 
-        // Broad generic async search-to-select question widget:
-        // Search input inside a question answers container with NO pre-rendered choices yet
-        const qWrap = inp.closest('[data-test-id="ps-question-answers-wrapper"], .question-answers, .question-body, .QuestionBody, .cf-question, .cm-question, .sd-question, fieldset');
+        // 2. ARIA autocomplete typeahead combobox (e.g. ngbTypeahead, matAutocomplete, React typeahead)
+        const ariaAuto = (inp.getAttribute('aria-autocomplete') || '').toLowerCase();
+        if (ariaAuto === 'list' || ariaAuto === 'both') {
+            return true;
+        }
+
+        // 3. Broad generic async search-to-select question widget:
+        // Search input inside a question container where no non-opt-out choices are pre-rendered
+        const qWrap = inp.closest('[data-test-id="ps-question-answers-wrapper"], .question-answers, .question-wrapper, .question-body, .QuestionBody, .accordion-item, .cf-question, .cm-question, .sd-question, fieldset');
         if (!qWrap) return false;
         const placeholder = (inp.getAttribute('placeholder') || '').trim();
+        const assocLbl = (findLabelForInput(inp)?.innerText || '').replace(/\s+/g, ' ').trim();
         const wrapText = (qWrap.innerText || '').replace(/\s+/g, ' ').trim();
-        const looksLikeAsyncSearch = /\b(?:enter\s+text\s+to\s+search\s+answers?|type\s+to\s+search\s+answers?|search\s+for\s+an?\s+answer|start\s+typing\s+to\s+search)\b/i.test(wrapText) ||
-            /^search\b/i.test(placeholder);
+        const looksLikeAsyncSearch = /\b(?:enter\s+text\s+to\s+search\s+answers?|type\s+to\s+search\s+answers?|search\s+for\s+an?\s+answer|start\s+typing\s+to\s+search|begin\s+typing\s+at\s+least|select\s+it\s+from\s+the\s+list\s+that\s+appears)\b/i.test(wrapText) ||
+            /^search(?:\s+here)?\s*:?\.?\.?\.?$/i.test(placeholder) ||
+            /^search(?:\s+here)?\s*:?$/i.test(assocLbl);
         if (!looksLikeAsyncSearch) return false;
 
-        const existingChoiceCount = qWrap.querySelectorAll('input[type="radio"], input[type="checkbox"], [role="radio"], [role="checkbox"], [role="option"], select').length;
-        return existingChoiceCount === 0;
+        const nonOptOutChoices = Array.from(qWrap.querySelectorAll('input[type="radio"], input[type="checkbox"], [role="radio"], [role="checkbox"], [role="option"], select'))
+            .filter(el => el !== inp && !isNoAnswerOptOutToggle(el));
+        return nonOptOutChoices.length === 0;
     }
 
     function isSearchOrFilterInput(inp) {
@@ -5129,6 +5142,27 @@
             roots,
             'input:not([type="hidden"]), select, textarea, [role="radio"], [role="checkbox"], [role="combobox"], [role="listbox"][aria-expanded]'
         ).filter(el => (el.tagName === 'SELECT' ? isSelectOrProxyVisible(el) : isElementVisible(el)) && !isHudElement(el) && !isSearchOrFilterInput(el) && !isUtilityOrLanguageSelect(el));
+
+        // A0. Async Search / Typeahead Answer Widgets (e.g. Prime .async-answer, Angular app-question-smarttext / ngbTypeahead)
+        const asyncSearchInputs = queryAllInRoots(
+            roots,
+            'input[data-test-id="ps-async-answer-input-input"], .async-answer input, [data-test-id="ps-async-answer-input"] input, app-question-smarttext input[type="text"], input[role="combobox"][aria-autocomplete="list"], input[aria-autocomplete="list"], input[aria-autocomplete="both"], input[type="text"], input[type="search"]'
+        ).filter(inp => isElementVisible(inp) && !handledInputs.has(inp) && !isHudElement(inp) && !isInsideMediaPlayerChrome(inp) && isAsyncAnswerSearchInput(inp));
+        for (const inp of asyncSearchInputs) {
+            if (handledInputs.has(inp)) continue;
+            handledInputs.add(inp);
+            const container = inp.closest('app-question-smarttext, .async-answer, [data-test-id="ps-question-answers-wrapper"], .accordion-item, .question-wrapper, .question-answers, .question-body, .QuestionBody, fieldset, form') || inp.parentElement;
+            // Claim companion exclusive opt-out checkboxes (e.g. "Don't know", "Don't have...") so Section D doesn't click them instead of searching
+            const optOutCheckboxes = container
+                ? Array.from(container.querySelectorAll('input[type="checkbox"], input[type="radio"]'))
+                    .filter(cb => cb !== inp && isElementVisible(cb) && isNoAnswerOptOutToggle(cb))
+                : [];
+            optOutCheckboxes.forEach(cb => handledInputs.add(cb));
+            const prompt = extractPromptAboveGroup(inp, allVisibleInputs) || findPromptAboveElement(inp) || 'Search and select the best matching answer.';
+            const asyncBlock = { type: 'async_search', element: inp, container, optOutCheckboxes, isAnswered: false, prompt };
+            asyncBlock.isAnswered = isBlockAnswered(asyncBlock);
+            blocks.push(asyncBlock);
+        }
 
         // A. Numeric Tables / Constant-Sum Grids
         const allNumInputs = queryAllInRoots(
@@ -5864,19 +5898,6 @@
             blocks.push(cdBlock);
         }
 
-        // F1b. Async Search-to-Select Answer Widgets (e.g. Prime Surveys .async-answer / ps-async-answer-input)
-        const asyncSearchInputs = queryAllInRoots(roots, 'input[data-test-id="ps-async-answer-input-input"], .async-answer input, [data-test-id="ps-async-answer-input"] input, input[type="text"], input[type="search"]')
-            .filter(inp => isElementVisible(inp) && !handledInputs.has(inp) && !isHudElement(inp) && !isInsideMediaPlayerChrome(inp) && isAsyncAnswerSearchInput(inp));
-        for (const inp of asyncSearchInputs) {
-            if (handledInputs.has(inp)) continue;
-            handledInputs.add(inp);
-            const container = inp.closest('.async-answer, [data-test-id="ps-question-answers-wrapper"], .question-answers, .question-body, .QuestionBody, fieldset, form') || inp.parentElement;
-            const prompt = extractPromptAboveGroup(inp, allVisibleInputs) || findPromptAboveElement(inp) || 'Search and select the best matching answer.';
-            const asyncBlock = { type: 'async_search', element: inp, container, isAnswered: false, prompt };
-            asyncBlock.isAnswered = isBlockAnswered(asyncBlock);
-            blocks.push(asyncBlock);
-        }
-
         // F2. Range Sliders (<input type="range">, excluding video/audio player volume & seek scrubbers)
         const isMediaControlSlider = (r) => {
             if (isInsideMediaPlayerChrome(r)) return true;
@@ -5971,10 +5992,10 @@
         const root = targetEl.getRootNode ? targetEl.getRootNode() : document;
         const queryScope = root.querySelectorAll ? root : document;
 
-        // Angular Material / card-based question prompt (e.g. <app-open-question> -> <mat-label class="mat-title question-text">)
-        const matQuestion = targetEl.closest('app-open-question, app-question, .question-card, mat-card');
+        // Angular Material / accordion / smarttext question prompt (e.g. <app-question-smarttext> -> .question-content)
+        const matQuestion = targetEl.closest('app-question-smarttext, app-open-question, app-question, .question-wrapper, .accordion-item, .question-card, mat-card');
         if (matQuestion) {
-            const matQEl = matQuestion.querySelector('mat-label.question-text, mat-label.mat-title, .question-text, .QuestionText, .question-title');
+            const matQEl = matQuestion.querySelector('.question-content, mat-label.question-text, mat-label.mat-title, .question-text, .QuestionText, .question-title');
             if (matQEl && isElementVisible(matQEl) && !matQEl.contains(targetEl) && !isHiddenOrPromptInjectionElement(matQEl)) {
                 const t = (matQEl.innerText || '').replace(/\s+/g, ' ').trim();
                 if (t.length >= 4 && !isPromptInjectionText(t)) return t;
@@ -6887,7 +6908,8 @@ Return the exact best option text for your persona.`;
         }
     }
 
-    function collectAsyncSearchResultChoices(inputEl, container) {
+    function collectAsyncSearchResultChoices(inputEl, container, excludeInputs = []) {
+        const excludeSet = new Set(excludeInputs || []);
         const scopes = [];
         if (container) scopes.push(container);
         const wrapper = inputEl?.closest('[data-test-id="ps-question-answers-wrapper"], .question-answers, .common-content-scrollable, form');
@@ -6895,9 +6917,20 @@ Return the exact best option text for your persona.`;
 
         const seenTargets = new Set();
         const choices = [];
-        const noiseRx = /^(?:enter\s+text\s+to\s+search\s+answers?|no\s+(?:results?|answers?|matches?)\s*(?:found)?|searching\.?\.?\.?|loading\.?\.?\.?|type\s+to\s+search.*|search\.{0,3})$/i;
+        const noiseRx = /^(?:enter\s+text\s+to\s+search\s+answers?|no\s+(?:results?|answers?|matches?)\s*(?:found)?|searching\.?\.?\.?|loading\.?\.?\.?|type\s+to\s+search.*|search(?:\s+here)?\s*:?\.{0,3})$/i;
+
+        const isExcludedOptOut = (el, inp = null) => {
+            if (inp && (excludeSet.has(inp) || isNoAnswerOptOutToggle(inp))) return true;
+            if (el) {
+                if (el.closest('.response-content .q-response') && el.querySelector?.('.q-btn-excl')) return true;
+                const inner = el.querySelector?.('input[type="checkbox"], input[type="radio"]');
+                if (inner && (excludeSet.has(inner) || isNoAnswerOptOutToggle(inner))) return true;
+            }
+            return false;
+        };
 
         const addChoice = (text, target, input = null, label = null) => {
+            if (isExcludedOptOut(target, input)) return;
             const clean = cleanOptionText(text);
             if (!clean || clean.length > 220 || noiseRx.test(clean)) return;
             if (!target || seenTargets.has(target) || target.contains(inputEl) || inputEl.contains(target)) return;
@@ -6906,10 +6939,32 @@ Return the exact best option text for your persona.`;
             choices.push({ text: clean, target, input, label });
         };
 
-        // 1. Native radio/checkbox results rendered below the search input
+        const roots = collectDocumentRoots();
+
+        // 1. Explicit popup listbox / typeahead window (ngb-typeahead-window, mat-autocomplete, aria-controls/aria-owns, [role="listbox"])
+        const popupIds = [inputEl?.getAttribute('aria-controls'), inputEl?.getAttribute('aria-owns')].filter(Boolean);
+        for (const pid of popupIds) {
+            const pop = document.getElementById(pid);
+            if (!pop || !isElementVisible(pop)) continue;
+            const opts = Array.from(pop.querySelectorAll('[role="option"], button.dropdown-item, li, a.dropdown-item'))
+                .filter(el => isElementVisible(el) && !isHudElement(el) && el.getAttribute('aria-disabled') !== 'true');
+            for (const el of opts) addChoice(el.innerText || el.getAttribute('aria-label') || '', el);
+            if (choices.length > 0) return choices;
+        }
+
+        const typeaheadOpts = queryAllInRoots(
+            roots,
+            'ngb-typeahead-window [role="option"], ngb-typeahead-window button.dropdown-item, [role="listbox"] [role="option"], mat-option, [role="option"]'
+        ).filter(el => el !== inputEl && !el.contains(inputEl) && isElementVisible(el) && !isHudElement(el) && el.getAttribute('aria-disabled') !== 'true');
+        for (const el of typeaheadOpts) {
+            addChoice(el.innerText || el.getAttribute('aria-label') || '', el, el.querySelector('input[type="radio"], input[type="checkbox"]'), el.tagName === 'LABEL' ? el : el.querySelector('label'));
+        }
+        if (choices.length > 0) return choices;
+
+        // 2. Native radio/checkbox results rendered dynamically inside the search container (excluding static opt-out checkboxes)
         for (const sc of scopes) {
             const nativeInputs = Array.from(sc.querySelectorAll('input[type="radio"], input[type="checkbox"]'))
-                .filter(i => i !== inputEl && isElementVisible(i) && !isHudElement(i));
+                .filter(i => i !== inputEl && !excludeSet.has(i) && !isNoAnswerOptOutToggle(i) && isElementVisible(i) && !isHudElement(i));
             for (const inp of nativeInputs) {
                 const lbl = findLabelForInput(inp);
                 const txt = getLabelForInput(inp, lbl) || inp.value || '';
@@ -6919,22 +6974,13 @@ Return the exact best option text for your persona.`;
             if (choices.length > 0) return choices;
         }
 
-        // 2. ARIA options/radios/checkboxes (inside container OR portal popover in document)
-        const roots = collectDocumentRoots();
-        const ariaNodes = queryAllInRoots(roots, '[role="option"], [role="radio"], [role="checkbox"]')
-            .filter(el => el !== inputEl && !el.contains(inputEl) && isElementVisible(el) && !isHudElement(el) && el.getAttribute('aria-disabled') !== 'true');
-        for (const el of ariaNodes) {
-            addChoice(el.innerText || el.getAttribute('aria-label') || '', el, el.querySelector('input[type="radio"], input[type="checkbox"]'), el.tagName === 'LABEL' ? el : el.querySelector('label'));
-        }
-        if (choices.length > 0) return choices;
-
         // 3. Clickable list items / Prime answer rows rendered dynamically inside the async-answer container
         for (const sc of scopes) {
             const items = Array.from(sc.querySelectorAll('label, li, button, [role="button"], [class*="answer-item" i], [class*="option" i], [class*="list-item" i], [class*="result" i], .p-radio, .p-checkbox, div'))
                 .filter(el => {
                     if (el === sc || el === inputEl || el.contains(inputEl) || inputEl.contains(el)) return false;
-                    if (!isElementVisible(el) || isHudElement(el)) return false;
-                    if (el.closest('header, nav, footer, [data-test-id="ps-qualification-next-button"], [data-test-id="ps-skip-question-button"], [data-test-id="ps-common-actions-button"]')) return false;
+                    if (!isElementVisible(el) || isHudElement(el) || isExcludedOptOut(el)) return false;
+                    if (el.closest('header, nav, footer, .accordion-header, .response-content, [data-test-id="ps-qualification-next-button"], [data-test-id="ps-skip-question-button"], [data-test-id="ps-common-actions-button"]')) return false;
                     if (el.querySelector('input[type="text"], input[type="search"]')) return false;
                     const r = el.getBoundingClientRect();
                     if (r.height < 22 || r.height > 120 || r.width < 40) return false;
@@ -6942,7 +6988,6 @@ Return the exact best option text for your persona.`;
                     const isClickable = st.cursor === 'pointer' || el.tagName === 'LABEL' || el.tagName === 'LI' || el.tagName === 'BUTTON' || el.getAttribute('role') === 'button' || el.getAttribute('tabindex') === '0';
                     return isClickable && el.children.length <= 6;
                 });
-            // Keep leaf-most clickable rows so parent wrappers don't duplicate items
             const leafItems = items.filter(el => !items.some(other => other !== el && el.contains(other)));
             for (const el of leafItems) {
                 addChoice(el.innerText || el.getAttribute('aria-label') || '', el);
@@ -6956,6 +7001,7 @@ Return the exact best option text for your persona.`;
     async function executeAsyncSearchAnswer(block, fullPrompt) {
         const inputEl = block.element;
         const container = block.container;
+        const optOuts = block.optOutCheckboxes || [];
         if (!inputEl || abortRequested) return;
 
         try {
@@ -6963,8 +7009,9 @@ Return the exact best option text for your persona.`;
             const userContent = `Survey Prompt:
 ${fullPrompt}
 
-This question uses an async search box where you must type a short keyword to load matching answer choices, then click one.`;
-            const systemInstruction = `${buildConsistencySystemPrefix()}Generate 3 short search keywords (1-2 words each, ordered from most specific persona match to broadest common term) to type into a survey search-to-select answer box.
+This question uses an async search/typeahead box where you must type a short keyword (at least 2 characters) to load matching answer choices, then click one.`;
+            const systemInstruction = `${buildConsistencySystemPrefix()}Generate 3 short search keywords (1-2 words each, ordered from most specific realistic match to broadest common US brand/term) to type into a survey autocomplete/search-to-select box.
+Example for pharmacy: {"queries": ["Walgreens", "CVS", "Walmart"]}
 Example for job/occupation: {"queries": ["software", "engineer", "manager"]}
 Example for car brand: {"queries": ["Toyota", "Honda", "Ford"]}
 Output strictly JSON: {"queries": ["q1", "q2", "q3"]}`;
@@ -6993,21 +7040,21 @@ Output strictly JSON: {"queries": ["q1", "q2", "q3"]}`;
                 updateHUD(`Searching "${query.slice(0, 18)}"...`, 'working');
 
                 clearTargetContent(inputEl);
-                await simulateTyping(inputEl, query, { maxChars: 40 });
+                // Keep focus on the input so autocomplete/typeahead popups (e.g. ngb-typeahead-window) stay open!
+                await simulateTyping(inputEl, query, { maxChars: 40, keepFocus: true });
                 if (abortRequested) return;
 
                 // Poll for async results to render (handles debounce + network fetch)
                 let choices = [];
                 const waitStart = Date.now();
-                while (!abortRequested && (Date.now() - waitStart) < 2600) {
+                while (!abortRequested && (Date.now() - waitStart) < 2800) {
                     await abortableSleep(180);
                     if (abortRequested) return;
-                    choices = collectAsyncSearchResultChoices(inputEl, container);
+                    choices = collectAsyncSearchResultChoices(inputEl, container, optOuts);
                     if (choices.length > 0) {
-                        // Brief settle so full result list finishes rendering
                         await abortableSleep(220);
                         if (abortRequested) return;
-                        choices = collectAsyncSearchResultChoices(inputEl, container);
+                        choices = collectAsyncSearchResultChoices(inputEl, container, optOuts);
                         break;
                     }
                 }
@@ -7022,11 +7069,24 @@ Output strictly JSON: {"queries": ["q1", "q2", "q3"]}`;
                         }
                     }
                     await triggerNativeClick(chosen.target, chosen.input, chosen.label);
+                    try { inputEl.dispatchEvent(new Event('change', { bubbles: true, composed: true })); } catch (e) {}
+                    try { if (document.activeElement === inputEl) inputEl.blur(); } catch (e) {}
                     touchedElements.add(inputEl);
                     recordSessionAnswer(block.prompt || fullPrompt, chosen.text);
                     updateHUD(`Selected: ${chosen.text.slice(0, 26)}`, 'active', 2500);
                     return;
                 }
+            }
+
+            // Fallback: if no search results appeared and a companion opt-out checkbox exists (e.g. "Don't know"), select it cleanly
+            if (optOuts.length > 0) {
+                const fallbackCb = optOuts[0];
+                const fallbackLbl = findLabelForInput(fallbackCb);
+                await triggerNativeClick(fallbackLbl || fallbackCb, fallbackCb, fallbackLbl, true);
+                touchedElements.add(inputEl);
+                recordSessionAnswer(block.prompt || fullPrompt, cleanOptionText(fallbackLbl?.innerText || 'Opt-out'));
+                updateHUD('Selected opt-out fallback', 'active', 2400);
+                return;
             }
 
             // No async choices appeared after all attempts — mark touched so loop doesn't spin endlessly
@@ -8395,10 +8455,12 @@ RULES:
             await abortableSleep(flightDelay);
         }
 
-        target.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
-        target.dispatchEvent(new Event('blur', { bubbles: true }));
-        try { target.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); } catch (e) {}
-        try { if (document.activeElement === target) target.blur(); } catch (e) {}
+        if (!constraints.keepFocus) {
+            target.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+            target.dispatchEvent(new Event('blur', { bubbles: true }));
+            try { target.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); } catch (e) {}
+            try { if (document.activeElement === target) target.blur(); } catch (e) {}
+        }
     }
 
     function insertFallback(target, char, constraints = {}) {
