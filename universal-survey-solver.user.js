@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.68
+// @version      1.1.69
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -80,7 +80,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.68';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.69';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -1031,7 +1031,7 @@
             if (isPanelReturnOrUtilityUrl(urlStr)) return true;
             if (host === 'docs.google.com' && path.startsWith('/forms/')) return true;
             if (host === 'forms.gle' || host === 'forms.office.com' || host === 'forms.microsoft.com') return true;
-            if (/(?:^|\.)(?:gain\.gg|primeearn\.com|primeopinion\.com|primeopinions\.com|freecash\.com|heypiggy\.com|brandedsurveys\.com|attapoll\.com|cpx-research\.com|swagbucks\.com|ayetstudios\.com|ayet\.io|bitlabs\.ai|pollfish\.com|tapresearch\.com|theoremreach\.com|inbrain\.ai|your-surveys\.com|samplicio\.us|cint\.com|purespectrum\.com|spectrumsurveys\.com|dynata\.com|toluna\.com|ipsos\.com|ipsosinteractive\.com|qualtrics\.com|surveymonkey\.com|decipherinc\.com|focusvision\.com|forsta\.com|confirmit\.com|alchemer\.com|surveygizmo\.com|typeform\.com|jotform\.com|questionpro\.com|zohopublic\.com|sogosurvey\.com|sawtoothsoftware\.com|cloudresearch\.com|prolific\.com|prolific\.co|mturk\.com|intellisurvey\.com|kantar\.com|lightspeedresearch\.com|nielsen\.com|harrisx\.com|yougov\.com|savanta\.com|questmindshare\.com|researchnow\.com|maruvoice\.com|medallia\.com|delighted\.com|surveyjs\.io|usamp\.com|luc\.id|lucidhq\.com|zamplia\.com|sago\.com|schlesingergroup\.com|innovatemr\.com|opinionoutpost\.com|inboxdollars\.com|mypoints\.com|qmee\.com|five-surveys\.com|fivesurveys\.com|hey-cash\.com|heycash\.com|earnhaus\.com|surveys\.com|surveylion\.com|surveyrouter\.com|surveyb\.com|researchresults\.com|voxco\.com|neburesearch\.com|checkmarket\.com|snapsurveys\.com|questionworld\.com|panelbase\.net|acop\.com|globaltestmarket\.com|lifepointspanel\.com|mysurvey\.com|valopinions\.com|valuedopinions\.com|opinionworld\.com|e-rewards\.com|epollsurveys\.com|pineconeresearch\.com|mintvine\.com|crowdology\.com|panelpolls\.com|mobrog\.com|triaba\.com|surveoo\.com|surveyeah\.com|paidviewpoint\.com)$/i.test(host)) {
+            if (/(?:^|\.)(?:gain\.gg|primeearn\.com|primeopinion\.com|primeopinions\.com|freecash\.com|heypiggy\.com|brandedsurveys\.com|attapoll\.com|cpx-research\.com|swagbucks\.com|ayetstudios\.com|ayet\.io|bitlabs\.ai|pollfish\.com|tapresearch\.com|theoremreach\.com|inbrain\.ai|your-surveys\.com|samplicio\.us|cint\.com|purespectrum\.com|spectrumsurveys\.com|dynata\.com|toluna\.com|ipsos\.com|ipsosinteractive\.com|qualtrics\.com|surveymonkey\.com|decipherinc\.com|focusvision\.com|forsta\.com|confirmit\.com|alchemer\.com|surveygizmo\.com|typeform\.com|jotform\.com|questionpro\.com|zohopublic\.com|sogosurvey\.com|sawtoothsoftware\.com|cloudresearch\.com|prolific\.com|prolific\.co|mturk\.com|intellisurvey\.com|kantar\.com|insightexpress\.com|lightspeedresearch\.com|nielsen\.com|harrisx\.com|yougov\.com|savanta\.com|questmindshare\.com|researchnow\.com|maruvoice\.com|medallia\.com|delighted\.com|surveyjs\.io|usamp\.com|luc\.id|lucidhq\.com|zamplia\.com|sago\.com|schlesingergroup\.com|innovatemr\.com|opinionoutpost\.com|inboxdollars\.com|mypoints\.com|qmee\.com|five-surveys\.com|fivesurveys\.com|hey-cash\.com|heycash\.com|earnhaus\.com|surveys\.com|surveylion\.com|surveyrouter\.com|surveyb\.com|researchresults\.com|voxco\.com|neburesearch\.com|checkmarket\.com|snapsurveys\.com|questionworld\.com|panelbase\.net|acop\.com|globaltestmarket\.com|lifepointspanel\.com|mysurvey\.com|valopinions\.com|valuedopinions\.com|opinionworld\.com|e-rewards\.com|epollsurveys\.com|pineconeresearch\.com|mintvine\.com|crowdology\.com|panelpolls\.com|mobrog\.com|triaba\.com|surveoo\.com|surveyeah\.com|paidviewpoint\.com)$/i.test(host)) {
                 return true;
             }
             if (/^(?:surveys?|panel|research|study|studies|poll|polls|feedback|questionnaire|screener|cawi|wix)\./i.test(host)) {
@@ -1519,7 +1519,7 @@
         if (isAutoFarmSessionTab()) return true;
         if (isNonGainOfferWallPage()) return true;
         const host = location.hostname.toLowerCase();
-        if (/(?:^|\.)(?:cpx-research\.com|ayetstudios\.com|ayet\.io|primeearn\.com|r\.prmin\.net|samplicio\.us|cint\.com|purespectrum\.com|spectrumsurveys\.com|dynata\.com|toluna\.com|decipherinc\.com|qualtrics\.com|questmindshare\.com)$/i.test(host)) {
+        if (/(?:^|\.)(?:cpx-research\.com|ayetstudios\.com|ayet\.io|primeearn\.com|r\.prmin\.net|samplicio\.us|cint\.com|purespectrum\.com|spectrumsurveys\.com|dynata\.com|toluna\.com|decipherinc\.com|qualtrics\.com|questmindshare\.com|insightexpress\.com|kantar\.com)$/i.test(host)) {
             return true;
         }
         return false;
@@ -2757,9 +2757,14 @@
             if (detectAyetScreenoutPage(roots)) return true;
             const hasActiveInputs = queryAllInRoots(
                 roots,
-                'input:not([type="hidden"]), select, textarea, [role="radio"], [role="checkbox"], [role="listbox"][aria-expanded], [data-testid^="option-"]'
+                'input:not([type="hidden"]), select, textarea, [role="radio"], [role="checkbox"], [role="listbox"][aria-expanded], [data-testid^="option-"], .sq-atm1d-button, .sq-ranksort-card, .sq-cardrating-button, .qartstool ._rowpicker'
             ).some(el => isElementVisible(el) && !isHudElement(el));
             if (hasActiveInputs) return false;
+            if (findAllQuestionBlocksOnPage(roots).length > 0) return false;
+
+            // Explicit InsightExpress / Kantar quota-full / no-surveys containers (#nosurveys, #nosurveys2)
+            const noSurveyEl = queryAllInRoots(roots, '#nosurveys, #nosurveys2').find(el => isElementVisible(el));
+            if (noSurveyEl) return true;
 
             const bodyText = (document.body?.innerText || '').slice(0, 3000);
             // Explicit screenout-with-reroute pages (e.g. r.prmin.net "Sorry, this survey screened you out" + Continue/Cancel)
@@ -2768,7 +2773,7 @@
                 return true;
             }
             if (findNextOrSubmitButton(roots)) return false;
-            return /\b((?:wasn'?t|not)\s+a\s+match\s+for\s+(?:this\s+survey|this\s+study|your\s+profile)|study\s+wasn'?t\s+a\s+match|screened\s+out|disqualified|quota\s+full|survey\s+(?:is\s+)?(?:closed|full|no\s+longer\s+available|expired|ended)|already\s+(?:taken|completed)\s+this\s+survey|not\s+eligible\s+for\s+this\s+survey|sorry[,\s]+(?:you\s+(?:do\s+not|did\s+not)\s+qualify|this\s+survey\s+is\s+(?:closed|full|no\s+longer\s+available))|something\s+went\s+wrong|unable\s+to\s+continue\s+this\s+survey)\b/i.test(bodyText);
+            return /\b((?:wasn'?t|not)\s+a\s+match\s+for\s+(?:this\s+survey|this\s+study|your\s+profile)|study\s+wasn'?t\s+a\s+match|screened\s+out|disqualified|quota\s+full|achieved\s+its\s+desired\s+number\s+of\s+completions|reached\s+(?:its|the)\s+(?:desired|maximum|target|required)\s+number\s+of\s+(?:completions|responses|participants)|no\s+longer\s+accepting\s+(?:responses|participants)|thank\s+you\s+for\s+trying\s+to\s+participate|no\s+surveys?\s+(?:are\s+)?available|survey\s+(?:is\s+)?(?:closed|full|no\s+longer\s+available|expired|ended)|already\s+(?:taken|completed)\s+this\s+survey|not\s+eligible\s+for\s+this\s+survey|sorry[,\s]+(?:you\s+(?:do\s+not|did\s+not)\s+qualify|this\s+survey\s+is\s+(?:closed|full|no\s+longer\s+available))|something\s+went\s+wrong|unable\s+to\s+continue\s+this\s+survey)\b/i.test(bodyText);
         } catch (e) {}
         return false;
     }
