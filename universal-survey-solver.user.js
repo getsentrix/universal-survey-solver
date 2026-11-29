@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.58
+// @version      1.1.59
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -46,7 +46,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.58';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.59';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -71,6 +71,8 @@
     const GM_KEY_SELF_HEAL_TRY = '__gt_self_heal_try_v1';
     const GM_KEY_GLOBAL_KILL = '__gt_global_kill_v1';
     const GM_KEY_GAIN_WALL_ALIVE = '__gt_gain_wall_alive_v1';
+    const GM_KEY_CLOSE_SURVEY_TABS = '__gt_close_survey_tabs_v1';
+    const GM_KEY_GAIN_WALL_RESUME = '__gt_gain_wall_resume_v1';
     const AF_STATE_TTL_MS = 25 * 60 * 1000;
     const AF_HANDOFF_TTL_MS = 120 * 1000;
     const ACTIVE_LOCK_TTL_MS = 12 * 1000;
@@ -651,10 +653,37 @@
         }
     }
 
+    let tabParticipatedInAutoFarm = (() => {
+        try { return sessionStorage.getItem('__gt_af_session_tab_v1') === '1'; } catch (e) { return false; }
+    })();
+
+    function markTabAsAutoFarmSession() {
+        if (isGainSurveyWallUrl()) return;
+        tabParticipatedInAutoFarm = true;
+        try { sessionStorage.setItem('__gt_af_session_tab_v1', '1'); } catch (e) {}
+    }
+
+    function isAutoFarmSessionTab() {
+        if (tabParticipatedInAutoFarm) return true;
+        try { return sessionStorage.getItem('__gt_af_session_tab_v1') === '1'; } catch (e) { return false; }
+    }
+
     function heartbeatGainWallAlive() {
         try {
-            if (!isGainSurveyWallUrl()) return;
+            if (isSubFrame || !isGainSurveyWallUrl()) return;
             gmSet(GM_KEY_GAIN_WALL_ALIVE, JSON.stringify({ tabId: TAB_ID, ts: Date.now() }));
+        } catch (e) {}
+    }
+
+    function clearGainWallAliveIfOwner() {
+        try {
+            if (isSubFrame || !isGainSurveyWallUrl()) return;
+            const raw = gmGet(GM_KEY_GAIN_WALL_ALIVE, '');
+            if (!raw) return;
+            const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+            if (parsed && parsed.tabId === TAB_ID) {
+                gmSet(GM_KEY_GAIN_WALL_ALIVE, '');
+            }
         } catch (e) {}
     }
 
@@ -664,10 +693,17 @@
             if (!raw) return false;
             const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
             if (!parsed || !parsed.tabId || parsed.tabId === TAB_ID) return false;
-            return (Date.now() - (parsed.ts || 0)) < 6500;
+            // Generous 30-min TTL so Chrome background tab throttling never falsely reports Tab 1 as dead;
+            // pagehide/beforeunload clears it immediately if Tab 1 is actually closed.
+            return (Date.now() - (parsed.ts || 0)) < 30 * 60 * 1000;
         } catch (e) {
             return false;
         }
+    }
+
+    if (!isSubFrame && isGainSurveyWallUrl()) {
+        heartbeatGainWallAlive();
+        setInterval(heartbeatGainWallAlive, 10000);
     }
 
     let popupFallbackUntil = 0;
@@ -1203,6 +1239,7 @@
     }
 
     window.addEventListener('pagehide', () => {
+        clearGainWallAliveIfOwner();
         if (autoFarmActive && !abortRequested) {
             const onWall = isOfferWallPage();
             stampAutoFarmHandoff(onWall, false, { navigating: !onWall });
@@ -1210,6 +1247,7 @@
         }
     });
     window.addEventListener('beforeunload', () => {
+        clearGainWallAliveIfOwner();
         if (autoFarmActive && !abortRequested) {
             const onWall = isOfferWallPage();
             stampAutoFarmHandoff(onWall, false, { navigating: !onWall });
@@ -1219,10 +1257,12 @@
     if (!isSubFrame && !document.hidden) stampVisibleChromeTab();
     window.addEventListener('focus', () => {
         stampVisibleChromeTab();
+        heartbeatGainWallAlive();
     });
     document.addEventListener('visibilitychange', () => {
         if (!document.hidden) {
             stampVisibleChromeTab();
+            heartbeatGainWallAlive();
             return;
         }
         if (autoFarmActive && !abortRequested) {
@@ -1393,6 +1433,17 @@
         executeLocalHardStop('Stopped: API limit');
     }
 
+    function isClosableSurveyOrRouterTab() {
+        if (isSubFrame || isGainSurveyWallUrl() || isHardBlockedNonSurveySite() || isOnWelcomePage()) return false;
+        if (isAutoFarmSessionTab()) return true;
+        if (isNonGainOfferWallPage()) return true;
+        const host = location.hostname.toLowerCase();
+        if (/(?:^|\.)(?:cpx-research\.com|ayetstudios\.com|ayet\.io|primeearn\.com|r\.prmin\.net|samplicio\.us|cint\.com|purespectrum\.com|spectrumsurveys\.com|dynata\.com|toluna\.com|decipherinc\.com|qualtrics\.com|questmindshare\.com)$/i.test(host)) {
+            return true;
+        }
+        return false;
+    }
+
     function initGlobalKillListener() {
         try {
             if (typeof GM_addValueChangeListener === 'function') {
@@ -1402,6 +1453,36 @@
                     if (autoFarmActive || isProcessing || activeXhrs.size > 0 || activeSleepResolvers.size > 0) {
                         executeLocalHardStop('Stopped: API limit');
                     }
+                });
+
+                // Close ALL intermediate redirect / survey tabs (e.g. Tab 2 CPX-RESEARCH) so only Tab 1 (gain.gg/surveys) remains
+                GM_addValueChangeListener(GM_KEY_CLOSE_SURVEY_TABS, (name, oldVal, newVal, remote) => {
+                    if (!newVal || isSubFrame) return;
+                    let payload = null;
+                    try { payload = typeof newVal === 'string' ? JSON.parse(newVal) : newVal; } catch (e) { return; }
+                    if (!payload || !payload.ts || (Date.now() - payload.ts) > 10000) return;
+                    if (isGainSurveyWallUrl()) return;
+                    // If no gain.gg tab exists, the sender tab stays open to redirect itself in-place
+                    if (!payload.hasGainWall && payload.senderTabId === TAB_ID) return;
+                    if (!isClosableSurveyOrRouterTab()) return;
+
+                    pauseAsOtherTab('Closing -> gain.gg');
+                    try { window.close(); } catch (e) {}
+                    setTimeout(() => { try { window.close(); } catch (e) {} }, 140);
+                    setTimeout(() => { try { window.close(); } catch (e) {} }, 380);
+                });
+
+                // Wake up Tab 1 (gain.gg/surveys) when all survey tabs close so True Auto picks the next survey
+                GM_addValueChangeListener(GM_KEY_GAIN_WALL_RESUME, (name, oldVal, newVal, remote) => {
+                    if (!newVal || isSubFrame || !isGainSurveyWallUrl()) return;
+                    if (!isTrueAutoEnabled()) return;
+                    heartbeatGainWallAlive();
+                    setTimeout(() => {
+                        if (!isGainSurveyWallUrl() || !isTrueAutoEnabled()) return;
+                        if (!autoFarmActive && !autoFarmLoopRunning && !document.hidden) {
+                            startAutoFarm('redirect');
+                        }
+                    }, 900);
                 });
             }
         } catch (e) {}
@@ -1416,33 +1497,36 @@
         try {
             const gainWallAlreadyOpen = hasLiveGainWallTabElsewhere();
             const dashboardUrl = 'https://gain.gg/surveys';
-            const openGainWall = () => {
-                stampAutoFarmHandoff(false, true, { trueAutoReturn: true, reason: String(reason || 'failed') });
-                if (typeof GM_openInTab === 'function') {
-                    GM_openInTab(dashboardUrl, { active: true, insert: true, setParent: false });
-                } else {
-                    window.open(dashboardUrl, '_blank');
-                }
-            };
+
+            // Broadcast to close EVERY other open survey/redirect tab (e.g. Tab 2 CPX-RESEARCH)
+            try {
+                gmSet(GM_KEY_CLOSE_SURVEY_TABS, JSON.stringify({
+                    ts: Date.now(),
+                    nonce: Math.random().toString(36).slice(2, 8),
+                    senderTabId: TAB_ID,
+                    hasGainWall: gainWallAlreadyOpen,
+                    reason: String(reason || 'failed')
+                }));
+            } catch (e) {}
 
             if (gainWallAlreadyOpen) {
-                // Tab 1 (gain.gg/surveys) is alive and waiting in standby; close this survey tab to return focus cleanly
+                // Tab 1 (gain.gg/surveys) is already open: wake it up and close this tab — NEVER open a duplicate gain.gg tab!
+                try {
+                    gmSet(GM_KEY_GAIN_WALL_RESUME, JSON.stringify({
+                        ts: Date.now(),
+                        nonce: Math.random().toString(36).slice(2, 8),
+                        reason: String(reason || 'failed')
+                    }));
+                } catch (e) {}
                 try { window.close(); } catch (e) {}
-                setTimeout(() => {
-                    try { window.close(); } catch (e) {}
-                }, 150);
-                // Fallback only if the browser refused to close this tab
-                setTimeout(() => {
-                    if (!window.closed) {
-                        openGainWall();
-                        try { window.close(); } catch (e) {}
-                    }
-                }, 650);
+                setTimeout(() => { try { window.close(); } catch (e) {} }, 150);
+                setTimeout(() => { try { window.close(); } catch (e) {} }, 400);
             } else {
-                openGainWall();
+                // No gain.gg/surveys tab exists: all other survey tabs close themselves, and THIS single tab redirects in-place
+                stampAutoFarmHandoff(false, true, { trueAutoReturn: true, reason: String(reason || 'failed') });
                 setTimeout(() => {
-                    try { window.close(); } catch (e) {}
-                }, 220);
+                    try { location.href = dashboardUrl; } catch (e) {}
+                }, 180);
             }
             return true;
         } catch (e) {
@@ -2198,6 +2282,7 @@
         abortRequested = false;
         lastErrorWasApiLimit = false;
         autoFarmStartedAt = Date.now();
+        markTabAsAutoFarmSession();
         claimActiveTabLock(isOfferWallPage() ? 'offerwall' : 'survey');
         writeAutoFarmFlag(true);
         stampAutoFarmHandoff(isOfferWallPage());
@@ -5226,6 +5311,16 @@
         const root = targetEl.getRootNode ? targetEl.getRootNode() : document;
         const queryScope = root.querySelectorAll ? root : document;
 
+        // Angular Material / card-based question prompt (e.g. <app-open-question> -> <mat-label class="mat-title question-text">)
+        const matQuestion = targetEl.closest('app-open-question, app-question, .question-card, mat-card');
+        if (matQuestion) {
+            const matQEl = matQuestion.querySelector('mat-label.question-text, mat-label.mat-title, .question-text, .QuestionText, .question-title');
+            if (matQEl && isElementVisible(matQEl) && !matQEl.contains(targetEl) && !isHiddenOrPromptInjectionElement(matQEl)) {
+                const t = (matQEl.innerText || '').replace(/\s+/g, ' ').trim();
+                if (t.length >= 4 && !isPromptInjectionText(t)) return t;
+            }
+        }
+
         // CMIX (.cm-question) group prompt
         const cmQuestion = targetEl.closest('.cm-question');
         if (cmQuestion) {
@@ -5330,7 +5425,7 @@
             }
         }
 
-        const candidates = Array.from(queryScope.querySelectorAll('h1, h2, h3, h4, legend, p, div, span, label, strong, b'))
+        const candidates = Array.from(queryScope.querySelectorAll('h1, h2, h3, h4, legend, p, div, span, label, mat-label, strong, b, .question-text, .QuestionText, .question-title, [role="heading"]'))
             .filter(el => {
                 const headerAnc = el.closest('header');
                 const isQuestionHeader = Boolean(headerAnc && (
@@ -5352,7 +5447,7 @@
             const txt = (el.innerText || '').replace(/\s+/g, ' ').trim();
             if (txt.length < 4 || txt.length > 500) continue;
             if (isPromptInjectionText(txt)) continue;
-            if (/^(select one|select all|all that apply|required|\*|next|back|continue|i can'?t answer this question|search(?:\s+(?:for\s+)?(?:an?\s+)?(?:answer|option|item|choice)s?)?\.{0,3}|filter(?:\s+(?:answers?|options?|items?|choices?))?\.{0,3}|question\s+\d+\s*(?:of|\/)\s*\d+)$/i.test(txt)) continue;
+            if (/^(select one|select all|all that apply|required|\*|next|back|continue|more\s+details|i can'?t answer this question|search(?:\s+(?:for\s+)?(?:an?\s+)?(?:answer|option|item|choice)s?)?\.{0,3}|filter(?:\s+(?:answers?|options?|items?|choices?))?\.{0,3}|question\s+\d+\s*(?:of|\/)\s*\d+)$/i.test(txt)) continue;
             if (!lines.some(l => l.includes(txt) || txt.includes(l))) {
                 lines.push(txt);
             }
@@ -7555,8 +7650,8 @@ RULES:
 
     function findPromptAboveElement(element) {
         let curr = element.parentElement;
-        for (let i = 0; i < 4 && curr; i++) {
-            const headers = curr.querySelectorAll('h1, h2, h3, h4, legend, [role="heading"], .question-title, .QuestionText, .question-text, [class*="instruction" i], p');
+        for (let i = 0; i < 8 && curr && curr !== document.body; i++) {
+            const headers = curr.querySelectorAll('mat-label, h1, h2, h3, h4, legend, [role="heading"], .question-title, .QuestionText, .question-text, [class*="instruction" i], p');
             for (const header of headers) {
                 if (header.contains(element) || !isElementVisible(header) || isHiddenOrPromptInjectionElement(header)) continue;
                 const txt = (header.innerText || '').replace(/\s+/g, ' ').trim();
