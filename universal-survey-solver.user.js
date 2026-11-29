@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.59
+// @version      1.1.60
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -46,7 +46,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.59';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.60';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -63,6 +63,7 @@
     const GM_KEY_AF_STATE = '__gt_af_state_v1';
     const GM_KEY_AF_HANDOFF = '__gt_af_handoff_v1';
     const GM_KEY_TRUE_AUTO = '__gt_true_auto_v1';
+    const GM_KEY_PAUSE_ON_CAPTCHA = '__gt_pause_on_captcha_v1';
     const GM_KEY_RECENT_SURVEYS = '__gt_recent_surveys_v1';
     const GM_KEY_SESSION_MEM = '__gt_session_memory_v1';
     const GM_KEY_ACTIVE_LOCK = '__gt_active_tab_lock_v1';
@@ -428,6 +429,7 @@
                     profile,
                     compressedProfile: compressPersonaProfile(profile),
                     trueAuto: isTrueAutoEnabled(),
+                    pauseOnCaptcha: isPauseOnCaptchaEnabled(),
                     selfHealLogCount: selfHealLogs.length,
                     selfHealLogText: selfHealLogs.length ? formatSelfHealLogsText(selfHealLogs) : '',
                     greasyforkUrl: GREASYFORK_SCRIPT_URL,
@@ -486,6 +488,15 @@
             setTrueAutoEnabled(enabled);
             window.dispatchEvent(new CustomEvent('gt:true-auto-saved', {
                 detail: { ok: true, enabled: isTrueAutoEnabled() }
+            }));
+            publishStatus();
+        });
+        window.addEventListener('gt:set-pause-on-captcha', (e) => {
+            if (!isOnWelcomePage()) return;
+            const enabled = Boolean(e?.detail?.enabled);
+            setPauseOnCaptchaEnabled(enabled);
+            window.dispatchEvent(new CustomEvent('gt:pause-on-captcha-saved', {
+                detail: { ok: true, enabled: isPauseOnCaptchaEnabled() }
             }));
             publishStatus();
         });
@@ -901,6 +912,16 @@
 
     function setTrueAutoEnabled(enabled) {
         gmSet(GM_KEY_TRUE_AUTO, Boolean(enabled));
+    }
+
+    function isPauseOnCaptchaEnabled() {
+        const raw = gmGet(GM_KEY_PAUSE_ON_CAPTCHA, true);
+        if (raw === false || raw === 'false' || raw === 0 || raw === '0') return false;
+        return true;
+    }
+
+    function setPauseOnCaptchaEnabled(enabled) {
+        gmSet(GM_KEY_PAUSE_ON_CAPTCHA, Boolean(enabled));
     }
 
     function detectAyetScreenoutPage(cachedRoots = null) {
@@ -1535,7 +1556,11 @@
     }
 
     function parkCaptchaTabAndReturnToWall() {
-        returnToWallForTrueAuto('CAPTCHA', 'error');
+        if (!isTrueAutoEnabled() || isPauseOnCaptchaEnabled()) {
+            triggerAbort('Paused: CAPTCHA', 'error');
+            return false;
+        }
+        return returnToWallForTrueAuto('CAPTCHA', 'error');
     }
 
     function abortableSleep(ms) {
