@@ -2149,16 +2149,20 @@
         <h2 id="sendLogsModalTitle" class="modal-title">Send AI Fallback Logs</h2>
       </div>
       <p id="sendLogsModalDesc" class="modal-body">
-        Choose how you want to send your logs. <strong>Open in Gmail</strong> works directly in Chrome without needing a desktop mail app.
+        Your logs are uploaded automatically to a temporary paste link and attached to the email—no raw prompt text in the email body.
       </p>
+      <div class="modal-email-row">
+        <span id="pasteLinkStatus">Uploading logs…</span>
+        <button type="button" id="copyPasteUrlBtn" class="btn btn-sm btn-outline is-hidden" style="height:28px;padding:0 10px;font-size:12px;">Copy Link</button>
+        <button type="button" id="retryPasteUploadBtn" class="btn btn-sm btn-outline is-hidden" style="height:28px;padding:0 10px;font-size:12px;">Retry</button>
+      </div>
       <div class="modal-email-row">
         <span>privacy.elliptic748@slmails.com</span>
         <button type="button" id="copyLogEmailBtn" class="btn btn-sm btn-outline" style="height:28px;padding:0 10px;font-size:12px;">Copy</button>
       </div>
       <div class="modal-actions">
-        <a id="openGmailLogsLink" href="https://mail.google.com/mail/?view=cm&amp;fs=1&amp;to=privacy.elliptic748@slmails.com" target="_blank" rel="noopener noreferrer" class="btn btn-accent">Open in Gmail (Chrome)</a>
-        <button type="button" id="copyLogsTextBtn" class="btn btn-outline">Copy Full Logs to Clipboard</button>
-        <a id="openMailtoLogsLink" href="mailto:privacy.elliptic748@slmails.com" class="btn btn-outline">Open Default Mail App</a>
+        <a id="openGmailLogsLink" href="https://mail.google.com/mail/?view=cm&amp;fs=1&amp;to=privacy.elliptic748@slmails.com" target="_blank" rel="noopener noreferrer" class="btn btn-accent is-disabled" aria-disabled="true">Uploading logs…</a>
+        <a id="openMailtoLogsLink" href="mailto:privacy.elliptic748@slmails.com" class="btn btn-outline is-disabled" aria-disabled="true">Open Default Mail App</a>
         <button type="button" id="sendLogsCloseBtn" class="btn btn-danger-outline">Close</button>
       </div>
     </div>
@@ -2202,7 +2206,9 @@
       const sendLogsModal = document.getElementById('sendLogsModal');
       const openGmailLogsLink = document.getElementById('openGmailLogsLink');
       const openMailtoLogsLink = document.getElementById('openMailtoLogsLink');
-      const copyLogsTextBtn = document.getElementById('copyLogsTextBtn');
+      const pasteLinkStatus = document.getElementById('pasteLinkStatus');
+      const copyPasteUrlBtn = document.getElementById('copyPasteUrlBtn');
+      const retryPasteUploadBtn = document.getElementById('retryPasteUploadBtn');
       const copyLogEmailBtn = document.getElementById('copyLogEmailBtn');
       const sendLogsCloseBtn = document.getElementById('sendLogsCloseBtn');
 
@@ -2499,31 +2505,111 @@
       // AI Fallback Logs (downloadable only from this page)
       let cachedSelfHealLogCount = 0;
       let cachedSelfHealLogText = '';
+      let cachedPasteUrl = '';
+      let cachedPasteSig = '';
+      let pasteUploadTimeout = null;
 
       const FALLBACK_LOG_EMAIL = 'privacy.elliptic748@slmails.com';
 
-      function buildLogEmailPayload(logText, count, maxBodyChars) {
+      function getLogTextSignature(text, count) {
+        const s = String(text || '');
+        return `${count}:${s.length}:${s.slice(0, 48)}:${s.slice(-48)}`;
+      }
+
+      function buildLogEmailPayload(pasteUrl, count) {
         const subject = `Universal Survey Solver - AI Fallback Logs (${count})`;
-        const raw = String(logText || '').trim();
-        const body = raw.length > maxBodyChars
-          ? `${raw.slice(0, maxBodyChars)}\n\n--- [Truncated — attach the downloaded survey-solver-selfheal-log.txt file for the full log] ---`
-          : (raw || 'Please attach the downloaded survey-solver-selfheal-log.txt file.');
+        const body = pasteUrl
+          ? `Universal Survey Solver - AI Fallback Logs (${count} ${count === 1 ? 'event' : 'events'})\n\nLogs URL: ${pasteUrl}`
+          : `Universal Survey Solver - AI Fallback Logs (${count} ${count === 1 ? 'event' : 'events'})\n\n(Please attach the downloaded survey-solver-selfheal-log.txt file.)`;
         return { subject, body };
       }
 
-      function buildLogsGmailHref(logText, count) {
-        const { subject, body } = buildLogEmailPayload(logText, count, 1500);
+      function buildLogsGmailHref(pasteUrl, count) {
+        const { subject, body } = buildLogEmailPayload(pasteUrl, count);
         return `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(FALLBACK_LOG_EMAIL)}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
       }
 
-      function buildLogsMailtoHref(logText, count) {
-        const { subject, body } = buildLogEmailPayload(logText, count, 900);
+      function buildLogsMailtoHref(pasteUrl, count) {
+        const { subject, body } = buildLogEmailPayload(pasteUrl, count);
         return `mailto:${FALLBACK_LOG_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
       }
+
+      function setSendLinksState(ready, pasteUrl) {
+        const count = cachedSelfHealLogCount;
+        const gmailHref = buildLogsGmailHref(pasteUrl, count);
+        const mailtoHref = buildLogsMailtoHref(pasteUrl, count);
+        if (openGmailLogsLink) {
+          openGmailLogsLink.href = gmailHref;
+          openGmailLogsLink.classList.toggle('is-disabled', !ready);
+          openGmailLogsLink.setAttribute('aria-disabled', String(!ready));
+          openGmailLogsLink.textContent = ready ? 'Open in Gmail (Chrome)' : 'Uploading logs…';
+        }
+        if (openMailtoLogsLink) {
+          openMailtoLogsLink.href = mailtoHref;
+          openMailtoLogsLink.classList.toggle('is-disabled', !ready);
+          openMailtoLogsLink.setAttribute('aria-disabled', String(!ready));
+        }
+      }
+
+      function startPasteUploadForModal() {
+        clearTimeout(pasteUploadTimeout);
+        const curSig = getLogTextSignature(cachedSelfHealLogText, cachedSelfHealLogCount);
+        if (cachedPasteUrl && cachedPasteSig === curSig) {
+          if (pasteLinkStatus) pasteLinkStatus.textContent = cachedPasteUrl;
+          if (copyPasteUrlBtn) copyPasteUrlBtn.classList.remove('is-hidden');
+          if (retryPasteUploadBtn) retryPasteUploadBtn.classList.add('is-hidden');
+          setSendLinksState(true, cachedPasteUrl);
+          return;
+        }
+
+        if (pasteLinkStatus) pasteLinkStatus.textContent = 'Uploading logs to paste link…';
+        if (copyPasteUrlBtn) copyPasteUrlBtn.classList.add('is-hidden');
+        if (retryPasteUploadBtn) retryPasteUploadBtn.classList.add('is-hidden');
+        setSendLinksState(false, '');
+
+        if (!bridgeConnected) {
+          if (pasteLinkStatus) pasteLinkStatus.textContent = 'Script not connected — download .txt & attach manually';
+          if (retryPasteUploadBtn) retryPasteUploadBtn.classList.remove('is-hidden');
+          setSendLinksState(true, '');
+          return;
+        }
+
+        window.dispatchEvent(new CustomEvent('gt:upload-self-heal-logs'));
+        pasteUploadTimeout = setTimeout(() => {
+          if (!cachedPasteUrl || cachedPasteSig !== curSig) {
+            if (pasteLinkStatus) pasteLinkStatus.textContent = 'Upload timed out — retry or attach .txt file';
+            if (retryPasteUploadBtn) retryPasteUploadBtn.classList.remove('is-hidden');
+            setSendLinksState(true, '');
+          }
+        }, 12000);
+      }
+
+      window.addEventListener('gt:self-heal-logs-uploaded', (e) => {
+        clearTimeout(pasteUploadTimeout);
+        const d = e.detail || {};
+        if (d.ok && d.url) {
+          cachedPasteUrl = String(d.url);
+          cachedPasteSig = getLogTextSignature(cachedSelfHealLogText, cachedSelfHealLogCount);
+          if (pasteLinkStatus) pasteLinkStatus.textContent = cachedPasteUrl;
+          if (copyPasteUrlBtn) copyPasteUrlBtn.classList.remove('is-hidden');
+          if (retryPasteUploadBtn) retryPasteUploadBtn.classList.add('is-hidden');
+          setSendLinksState(true, cachedPasteUrl);
+        } else {
+          if (pasteLinkStatus) pasteLinkStatus.textContent = `Upload failed (${d.error || 'error'}) — retry or attach .txt`;
+          if (copyPasteUrlBtn) copyPasteUrlBtn.classList.add('is-hidden');
+          if (retryPasteUploadBtn) retryPasteUploadBtn.classList.remove('is-hidden');
+          setSendLinksState(true, '');
+        }
+      });
 
       function renderSelfHealLogsUI(count, logText) {
         cachedSelfHealLogCount = Math.max(0, Number(count) || 0);
         cachedSelfHealLogText = typeof logText === 'string' ? logText : '';
+        const newSig = getLogTextSignature(cachedSelfHealLogText, cachedSelfHealLogCount);
+        if (newSig !== cachedPasteSig) {
+          cachedPasteUrl = '';
+          cachedPasteSig = '';
+        }
         const hasLogs = cachedSelfHealLogCount > 0;
         selfHealLogBadge.textContent = `${cachedSelfHealLogCount} saved`;
         selfHealLogBadge.classList.toggle('is-neutral', !hasLogs);
@@ -2531,19 +2617,14 @@
         if (emailLogsBtn) {
           emailLogsBtn.disabled = !hasLogs;
         }
-        if (openGmailLogsLink) {
-          openGmailLogsLink.href = buildLogsGmailHref(cachedSelfHealLogText, cachedSelfHealLogCount);
-        }
-        if (openMailtoLogsLink) {
-          openMailtoLogsLink.href = buildLogsMailtoHref(cachedSelfHealLogText, cachedSelfHealLogCount);
-        }
         clearLogsBtn.classList.toggle('is-hidden', !hasLogs);
         selfHealLogNote.textContent = hasLogs
-          ? `${cachedSelfHealLogCount} AI fallback ${cachedSelfHealLogCount === 1 ? 'event' : 'events'} stored locally. Click Download to save as a .txt file or Send Logs to email them.`
+          ? `${cachedSelfHealLogCount} AI fallback ${cachedSelfHealLogCount === 1 ? 'event' : 'events'} stored locally. Click Send Logs to auto-upload a link & open Gmail.`
           : 'Saved privately in your browser when AI fallback helps a stuck page. Download them here anytime.';
       }
 
       function closeSendLogsModal(restoreFocus) {
+        clearTimeout(pasteUploadTimeout);
         if (sendLogsModal) sendLogsModal.classList.add('is-hidden');
         if (restoreFocus && emailLogsBtn) emailLogsBtn.focus();
       }
@@ -2551,12 +2632,18 @@
       if (emailLogsBtn) {
         emailLogsBtn.addEventListener('click', () => {
           if (cachedSelfHealLogCount <= 0) return;
-          if (openGmailLogsLink) openGmailLogsLink.href = buildLogsGmailHref(cachedSelfHealLogText, cachedSelfHealLogCount);
-          if (openMailtoLogsLink) openMailtoLogsLink.href = buildLogsMailtoHref(cachedSelfHealLogText, cachedSelfHealLogCount);
           if (sendLogsModal) {
             sendLogsModal.classList.remove('is-hidden');
-            if (openGmailLogsLink) openGmailLogsLink.focus();
+            startPasteUploadForModal();
           }
+        });
+      }
+
+      if (retryPasteUploadBtn) {
+        retryPasteUploadBtn.addEventListener('click', () => {
+          cachedPasteUrl = '';
+          cachedPasteSig = '';
+          startPasteUploadForModal();
         });
       }
 
@@ -2599,10 +2686,10 @@
         copyLogEmailBtn.addEventListener('click', () => copyTextWithFeedback(FALLBACK_LOG_EMAIL, copyLogEmailBtn, 'Copy'));
       }
 
-      if (copyLogsTextBtn) {
-        copyLogsTextBtn.addEventListener('click', () => {
-          if (!cachedSelfHealLogText) return;
-          copyTextWithFeedback(cachedSelfHealLogText, copyLogsTextBtn, 'Copy Full Logs to Clipboard');
+      if (copyPasteUrlBtn) {
+        copyPasteUrlBtn.addEventListener('click', () => {
+          if (!cachedPasteUrl) return;
+          copyTextWithFeedback(cachedPasteUrl, copyPasteUrlBtn, 'Copy Link');
         });
       }
 
