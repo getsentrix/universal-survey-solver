@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.81
+// @version      1.1.82
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -81,7 +81,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.81';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.82';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -112,6 +112,8 @@
     const GM_KEY_REDIRECT_TRAIL = '__gt_redirect_trail_v1';
     const GM_KEY_REROUTE_STREAK = '__gt_reroute_streak_v1';
     const GM_KEY_SCREENOUT_COOLDOWN = '__gt_screenout_cooldown_v1';
+    const GM_KEY_PROVIDER_HEALTH = '__gt_provider_health_v1';
+    const GM_KEY_LAST_PICKED_PROVIDER = '__gt_last_picked_provider_v1';
     const MAX_CONSECUTIVE_REROUTES = 2;
     const AF_STATE_TTL_MS = 25 * 60 * 1000;
     const AF_HANDOFF_TTL_MS = 120 * 1000;
@@ -400,7 +402,7 @@
             const filtered = prev.filter(it => it.q !== q);
             filtered.push({ q, a });
             gmSet(GM_KEY_SESSION_MEM, JSON.stringify({ ts: Date.now(), items: filtered.slice(-10) }));
-            if (filtered.length >= 4) clearScreenoutCooldown();
+            if (filtered.length >= 4) { clearScreenoutCooldown(); recordProviderOutcome(false, true); }
         } catch (e) {}
     }
 
@@ -475,18 +477,94 @@
         }
     }
 
-    function recordScreenoutCooldown(reason = '') {
+    function readProviderHealthMap() {
+        try {
+            const raw = gmGet(GM_KEY_PROVIDER_HEALTH, '');
+            if (!raw) return {};
+            const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+            if (!parsed || typeof parsed !== 'object') return {};
+            const now = Date.now();
+            const cleaned = {};
+            for (const [k, v] of Object.entries(parsed)) {
+                if (v && (now - (v.ts || 0)) <= 30 * 60 * 1000) cleaned[k] = v;
+            }
+            return cleaned;
+        } catch (e) {
+            return {};
+        }
+    }
+
+    function isProviderInTimeout(providerKey) {
+        if (!providerKey) return false;
+        const map = readProviderHealthMap();
+        const entry = map[providerKey];
+        return Boolean(entry && (entry.blockedUntil || 0) > Date.now());
+    }
+
+    function markLastPickedProvider(providerKey) {
+        if (!providerKey) return;
+        try {
+            gmSet(GM_KEY_LAST_PICKED_PROVIDER, JSON.stringify({ provider: String(providerKey).toLowerCase(), ts: Date.now() }));
+        } catch (e) {}
+    }
+
+    function readLastPickedProvider() {
+        try {
+            const raw = gmGet(GM_KEY_LAST_PICKED_PROVIDER, '');
+            if (!raw) return '';
+            const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+            if (!parsed || !parsed.provider || (Date.now() - (parsed.ts || 0)) > 15 * 60 * 1000) return '';
+            return String(parsed.provider).toLowerCase();
+        } catch (e) {
+            return '';
+        }
+    }
+
+    function recordProviderOutcome(isDeadZeroQuestion = false, succeeded = false) {
+        try {
+            const provider = readLastPickedProvider();
+            if (!provider) return;
+            const map = readProviderHealthMap();
+            const now = Date.now();
+            if (succeeded) {
+                delete map[provider];
+                gmSet(GM_KEY_PROVIDER_HEALTH, JSON.stringify(map));
+                return;
+            }
+            if (isDeadZeroQuestion) {
+                const prev = map[provider] || { deadStreak: 0, blockedUntil: 0, ts: now };
+                const deadStreak = (prev.deadStreak || 0) + 1;
+                // After 2 consecutive 0-question dead-router exits from a provider, put it in a 20-min timeout
+                const blockedUntil = deadStreak >= 2 ? (now + 20 * 60 * 1000) : (prev.blockedUntil || 0);
+                map[provider] = { deadStreak, blockedUntil, ts: now };
+                gmSet(GM_KEY_PROVIDER_HEALTH, JSON.stringify(map));
+            }
+        } catch (e) {}
+    }
+
+    function recordScreenoutCooldown(reason = '', zeroQuestionDeadLink = false) {
         try {
             if (/finished|complete/i.test(String(reason || ''))) {
                 gmSet(GM_KEY_SCREENOUT_COOLDOWN, '');
+                recordProviderOutcome(false, true);
+                return;
+            }
+            recordProviderOutcome(Boolean(zeroQuestionDeadLink), false);
+            const now = Date.now();
+            if (zeroQuestionDeadLink) {
+                // Dead router link (0 questions shown): short 3-5s pause instead of 10-24s wasted wait
+                gmSet(GM_KEY_SCREENOUT_COOLDOWN, JSON.stringify({
+                    until: now + randomBetween(3000, 5000),
+                    streak: 1,
+                    ts: now
+                }));
                 return;
             }
             const prev = readScreenoutCooldownState();
             const nextStreak = Math.min(6, (prev.streak || 0) + 1);
-            // 8-15s base cooldown after a screenout, scaling gently up to 24s on consecutive screenouts
-            const baseMs = randomBetween(8000, 15000);
-            const extraMs = nextStreak >= 3 ? Math.min(9000, (nextStreak - 2) * 3000) : 0;
-            const now = Date.now();
+            // 8-14s base cooldown after an in-survey screenout, scaling gently up to 22s on consecutive screenouts
+            const baseMs = randomBetween(8000, 14000);
+            const extraMs = nextStreak >= 3 ? Math.min(8000, (nextStreak - 2) * 2500) : 0;
             gmSet(GM_KEY_SCREENOUT_COOLDOWN, JSON.stringify({
                 until: now + baseMs + extraMs,
                 streak: nextStreak,
@@ -1266,8 +1344,12 @@
                 const providerImg = el.querySelector('img[class*="providerIcon" i], img[alt="Prime Surveys" i], img[alt]:not([alt=""])');
                 const providerImgAlt = (providerImg?.getAttribute('alt') || '').trim();
                 const providerImgSrc = (providerImg?.getAttribute('src') || '').trim();
+                const hrefProvM = href.match(/\/survey-clk\/([^/?#]+)/i);
+                const rawProv = (providerImgAlt || (hrefProvM ? decodeURIComponent(hrefProvM[1]) : '') || '').trim().toLowerCase();
                 const isPrimeIcon = providerImgSrc.startsWith('data:image/webp;base64,UklGRiYKAABXRUJQVlA4TBkKAAAvNsAPEE0obNu2gZqd');
                 const isPrime = isPrimeIcon || /\bprime\s*surveys?\b/i.test(providerImgAlt) || /\/survey-clk\/prime-|\/Prime(?:%20|\s)+Surveys\/|primeearn\.com/i.test(href);
+                const isAyet = /\bayet/i.test(rawProv) || /\/survey-clk\/[^/]*ayet|ayetstudios|ayet\.io/i.test(href);
+                const providerKey = isPrime ? 'prime' : (isAyet ? 'ayet' : (rawProv.replace(/[^a-z0-9]+/g, '') || 'other'));
 
                 // Parse star rating from Lucide star SVGs (full filled star = 1, halfStarForeground = 0.5, brand-surface = 0)
                 let stars = 0;
@@ -1287,8 +1369,8 @@
 
                 const effMins = mins > 0 ? mins : 12;
                 const cpm = reward / effMins;
-                const score = Math.min(cpm, 160) + (stars * 18);
-                cards.push({ el, id, text: txt, score, cpm, isGainCard: true, isPrime, mins, stars, reward });
+                const score = Math.min(cpm, 160) + (stars * 18) - (isAyet ? 140 : 0);
+                cards.push({ el, id, text: txt, score, cpm, isGainCard: true, isPrime, isAyet, providerKey, mins, stars, reward });
             }
         }
 
@@ -1698,7 +1780,9 @@
         console.warn(`[Survey Solver] True Auto exit: reason="${reason}", url="${location.href}"`);
         triggerAbort(shouldReturnToWall ? `True Auto (${reason}) -> gain.gg` : `Stopped: ${reason}`, msgType);
         if (!shouldReturnToWall) return false;
-        recordScreenoutCooldown(reason);
+        const hadAnyAnswersInSession = readSessionMemory().length > 0;
+        const isZeroQuestionDeadLink = !hadAnyAnswersInSession && !/finished|complete/i.test(String(reason || ''));
+        recordScreenoutCooldown(reason, isZeroQuestionDeadLink);
         try {
             const gainWallAlreadyOpen = hasLiveGainWallTabElsewhere();
             const dashboardUrl = 'https://gain.gg/surveys';
@@ -3451,39 +3535,49 @@
                         continue;
                     }
 
-                    const cards = findOfferWallSurveyCards(roots);
+                    let cards = findOfferWallSurveyCards(roots);
+                    if (cards.length === 0) {
+                        // Pagination skeleton placeholders may still be loading — wait briefly before advancing
+                        await abortableSleep(900);
+                        if (abortRequested || !autoFarmActive) return;
+                        cards = findOfferWallSurveyCards(collectDocumentRoots());
+                    }
                     if (cards.length > 0) {
                         const recentIds = new Set(readRecentPickedSurveys().map(it => it.id));
                         const isGainWall = cards.some(c => c.isGainCard);
                         let available = [];
                         if (isGainWall) {
-                            const unpicked = cards.filter(c => !recentIds.has(c.id));
-                            // Pass 0: Prime Surveys with >=3.5★ rating, reasonable time (5-25m), and solid pay (>=200c, >=20c/m)
-                            const tier1Prime = unpicked.filter(c =>
+                            const unpickedAll = cards.filter(c => !recentIds.has(c.id));
+                            // Skip providers currently in 20-min dead-router timeout (e.g. ayeT after 2 consecutive 0-question exits)
+                            const healthy = unpickedAll.filter(c => !isProviderInTimeout(c.providerKey));
+                            const nonAyet = healthy.filter(c => !c.isAyet);
+
+                            // Pass 0: Prime Surveys with >=3★ rating, 3-25m, >=150c, >=20c/m
+                            const tier1Prime = healthy.filter(c =>
                                 c.isPrime &&
-                                (c.stars || 0) >= 3.5 &&
-                                c.mins >= 5 && c.mins <= 25 &&
-                                c.reward >= 200 &&
+                                (c.stars || 0) >= 3 &&
+                                c.mins >= 3 && c.mins <= 25 &&
+                                c.reward >= 150 &&
                                 (c.cpm || 0) >= 20
                             );
                             if (tier1Prime.length > 0) {
                                 available = tier1Prime;
                             } else if (gainWallScanPass >= 1) {
-                                // Pass 1: Prime Surveys with >=3★ rating (4-30m, >=100c) still prioritized over unrated/low-star & CPX
-                                const tier2Prime = unpicked.filter(c =>
+                                // Pass 1: Any Prime Surveys (1-30m, >=100c) before falling back to other providers
+                                const tier2Prime = healthy.filter(c =>
                                     c.isPrime &&
-                                    (c.stars || 0) >= 3 &&
-                                    c.mins >= 4 && c.mins <= 30 &&
+                                    c.mins >= 1 && c.mins <= 30 &&
                                     c.reward >= 100
                                 );
                                 if (tier2Prime.length > 0) {
                                     available = tier2Prime;
                                 } else if (gainWallScanPass >= 2) {
-                                    // Pass 2: Remaining Prime Surveys first, then 3.5★+ fallback providers, then general reasonable window
-                                    const tier3Prime = unpicked.filter(c => c.isPrime && c.mins >= 4 && c.mins <= 30 && c.reward >= 100);
-                                    const fallbackStarred = unpicked.filter(c => (c.stars || 0) >= 3.5 && c.mins >= 4 && c.mins <= 30 && c.reward >= 150);
-                                    const fallbackWindow = unpicked.filter(c => c.mins >= 4 && c.mins <= 30 && c.reward >= 100);
-                                    available = tier3Prime.length > 0 ? tier3Prime : (fallbackStarred.length > 0 ? fallbackStarred : (fallbackWindow.length > 0 ? fallbackWindow : unpicked));
+                                    // Pass 2: Healthy non-ayeT providers (3.5★+ first, then any reasonable window); never pick dead ayeT unless nothing else exists
+                                    const fallbackStarred = nonAyet.filter(c => (c.stars || 0) >= 3.5 && c.mins >= 3 && c.mins <= 30 && c.reward >= 150);
+                                    const fallbackGood = nonAyet.filter(c => c.mins >= 3 && c.mins <= 30 && c.reward >= 100);
+                                    available = fallbackStarred.length > 0
+                                        ? fallbackStarred
+                                        : (fallbackGood.length > 0 ? fallbackGood : nonAyet);
                                 }
                             }
                         } else {
@@ -3496,23 +3590,23 @@
                                 .find(b => isElementVisible(b) && !b.disabled && !isHudElement(b));
                             if (nextPageBtn) {
                                 const pageInd = queryAllInRoots(roots, '[class*="pageIndicator" i]').find(el => isElementVisible(el))?.textContent?.trim() || '';
-                                const passLabel = gainWallScanPass === 0 ? '3.5★+ Prime' : (gainWallScanPass === 1 ? '3★+ Prime' : 'fallback');
+                                const passLabel = gainWallScanPass === 0 ? '3★+ Prime' : (gainWallScanPass === 1 ? 'Prime' : 'non-ayeT');
                                 updateHUD(pageInd ? `Scanning ${passLabel} (${pageInd})...` : `Scanning ${passLabel}...`, 'farming');
                                 await triggerNativeClick(nextPageBtn, null, null);
-                                await abortableSleep(randomBetween(650, 1050));
+                                await abortableSleep(randomBetween(700, 1100));
                                 continue;
                             }
-                            // Reached last page — rewind to page 1 and advance priority pass (0 -> 1 3★+ Prime -> 2 fallback)
+                            // Reached last page — rewind to page 1 and advance priority pass (0 -> 1 Prime -> 2 healthy non-ayeT)
                             if (gainWallScanPass < 2) {
                                 gainWallScanPass++;
-                                updateHUD(gainWallScanPass === 1 ? 'Rewinding for 3★+ Prime...' : 'Rewinding for fallback...', 'farming');
+                                updateHUD(gainWallScanPass === 1 ? 'Rewinding for Prime...' : 'Rewinding for fallback...', 'farming');
                             } else {
                                 gainWallScanPass = 0;
-                                updateHUD('No eligible surveys; waiting...', 'info');
+                                updateHUD('No healthy surveys; waiting...', 'info');
                                 await abortableSleep(15000);
                                 if (abortRequested || !autoFarmActive) return;
                             }
-                            for (let backStep = 0; backStep < 12; backStep++) {
+                            for (let backStep = 0; backStep < 14; backStep++) {
                                 const backRoots = collectDocumentRoots();
                                 const prevPageBtn = queryAllInRoots(backRoots, '[class*="pagination" i] button[aria-label*="Previous page" i], button[aria-label="Previous page"]')
                                     .find(b => isElementVisible(b) && !b.disabled && !isHudElement(b));
@@ -3524,15 +3618,17 @@
                             continue;
                         }
 
-                        // Always rank Prime Surveys strictly ahead of non-Prime, then balanced star+CPM score, then higher reward
+                        // Rank Prime strictly ahead of non-Prime, non-ayeT ahead of ayeT, then balanced star+CPM score
                         available.sort((a, b) => {
                             if (Boolean(b.isPrime) !== Boolean(a.isPrime)) return b.isPrime ? 1 : -1;
+                            if (Boolean(a.isAyet) !== Boolean(b.isAyet)) return a.isAyet ? 1 : -1;
                             if (b.score !== a.score) return b.score - a.score;
                             return (b.reward || 0) - (a.reward || 0);
                         });
                         gainWallScanPass = 0;
                         const chosen = available[0];
                         markSurveyPicked(chosen.id);
+                        if (chosen.providerKey) markLastPickedProvider(chosen.providerKey);
                         const starTag = chosen.stars ? `${chosen.stars}★ ` : '';
                         const pickTag = chosen.isGainCard
                             ? `${chosen.isPrime ? 'Prime' : 'Survey'} ${starTag}${Math.round(chosen.reward || 0)}c/${chosen.mins || '?'}m`
