@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.74
+// @version      1.1.75
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -81,7 +81,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.74';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.75';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -110,6 +110,8 @@
     const GM_KEY_CLOSE_SURVEY_TABS = '__gt_close_survey_tabs_v1';
     const GM_KEY_GAIN_WALL_RESUME = '__gt_gain_wall_resume_v1';
     const GM_KEY_REDIRECT_TRAIL = '__gt_redirect_trail_v1';
+    const GM_KEY_REROUTE_STREAK = '__gt_reroute_streak_v1';
+    const MAX_CONSECUTIVE_REROUTES = 3;
     const AF_STATE_TTL_MS = 25 * 60 * 1000;
     const AF_HANDOFF_TTL_MS = 120 * 1000;
     const ACTIVE_LOCK_TTL_MS = 12 * 1000;
@@ -391,6 +393,7 @@
         const a = String(answerText || '').replace(/\s+/g, ' ').trim().slice(0, 34);
         if (!q || !a || q.length < 3) return;
         clearRedirectTrail();
+        clearRerouteStreak();
         try {
             const prev = readSessionMemory();
             const filtered = prev.filter(it => it.q !== q);
@@ -428,6 +431,28 @@
         try {
             gmSet(GM_KEY_REDIRECT_TRAIL, '');
         } catch (e) {}
+    }
+
+    function getRerouteStreakCount() {
+        try {
+            const raw = gmGet(GM_KEY_REROUTE_STREAK, '');
+            if (!raw) return 0;
+            const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+            if (!parsed || (Date.now() - (parsed.ts || 0)) > 10 * 60 * 1000) return 0;
+            return Number(parsed.count) || 0;
+        } catch (e) {
+            return 0;
+        }
+    }
+
+    function incrementRerouteStreak() {
+        const next = getRerouteStreakCount() + 1;
+        try { gmSet(GM_KEY_REROUTE_STREAK, JSON.stringify({ count: next, ts: Date.now() })); } catch (e) {}
+        return next;
+    }
+
+    function clearRerouteStreak() {
+        try { gmSet(GM_KEY_REROUTE_STREAK, ''); } catch (e) {}
     }
 
     function buildConsistencySystemPrefix() {
@@ -1041,7 +1066,7 @@
             if (isPanelReturnOrUtilityUrl(urlStr)) return true;
             if (host === 'docs.google.com' && path.startsWith('/forms/')) return true;
             if (host === 'forms.gle' || host === 'forms.office.com' || host === 'forms.microsoft.com') return true;
-            if (/(?:^|\.)(?:gain\.gg|primeearn\.com|primeopinion\.com|primeopinions\.com|freecash\.com|heypiggy\.com|brandedsurveys\.com|attapoll\.com|cpx-research\.com|swagbucks\.com|ayetstudios\.com|ayet\.io|bitlabs\.ai|pollfish\.com|tapresearch\.com|theoremreach\.com|inbrain\.ai|your-surveys\.com|samplicio\.us|cint\.com|purespectrum\.com|spectrumsurveys\.com|dynata\.com|toluna\.com|ipsos\.com|ipsosinteractive\.com|qualtrics\.com|surveymonkey\.com|decipherinc\.com|focusvision\.com|forsta\.com|confirmit\.com|alchemer\.com|surveygizmo\.com|typeform\.com|jotform\.com|questionpro\.com|zohopublic\.com|sogosurvey\.com|sawtoothsoftware\.com|cloudresearch\.com|prolific\.com|prolific\.co|mturk\.com|intellisurvey\.com|kantar\.com|insightexpress\.com|trayistats\.com|opinionselite\.com|lightspeedresearch\.com|nielsen\.com|harrisx\.com|yougov\.com|savanta\.com|questmindshare\.com|researchnow\.com|maruvoice\.com|medallia\.com|delighted\.com|surveyjs\.io|usamp\.com|luc\.id|lucidhq\.com|zamplia\.com|sago\.com|schlesingergroup\.com|innovatemr\.com|opinionoutpost\.com|inboxdollars\.com|mypoints\.com|qmee\.com|five-surveys\.com|fivesurveys\.com|hey-cash\.com|heycash\.com|earnhaus\.com|surveys\.com|surveylion\.com|surveyrouter\.com|surveyb\.com|researchresults\.com|voxco\.com|neburesearch\.com|checkmarket\.com|snapsurveys\.com|questionworld\.com|panelbase\.net|acop\.com|globaltestmarket\.com|lifepointspanel\.com|mysurvey\.com|valopinions\.com|valuedopinions\.com|opinionworld\.com|e-rewards\.com|epollsurveys\.com|pineconeresearch\.com|mintvine\.com|crowdology\.com|panelpolls\.com|mobrog\.com|triaba\.com|surveoo\.com|surveyeah\.com|paidviewpoint\.com)$/i.test(host)) {
+            if (/(?:^|\.)(?:gain\.gg|primeearn\.com|prmin\.net|primeopinion\.com|primeopinions\.com|freecash\.com|heypiggy\.com|brandedsurveys\.com|attapoll\.com|cpx-research\.com|swagbucks\.com|ayetstudios\.com|ayet\.io|bitlabs\.ai|pollfish\.com|tapresearch\.com|theoremreach\.com|inbrain\.ai|your-surveys\.com|samplicio\.us|cint\.com|purespectrum\.com|spectrumsurveys\.com|dynata\.com|toluna\.com|ipsos\.com|ipsosinteractive\.com|qualtrics\.com|surveymonkey\.com|decipherinc\.com|focusvision\.com|forsta\.com|confirmit\.com|alchemer\.com|surveygizmo\.com|typeform\.com|jotform\.com|questionpro\.com|zohopublic\.com|sogosurvey\.com|sawtoothsoftware\.com|cloudresearch\.com|prolific\.com|prolific\.co|mturk\.com|intellisurvey\.com|kantar\.com|insightexpress\.com|trayistats\.com|opinionselite\.com|lightspeedresearch\.com|nielsen\.com|harrisx\.com|yougov\.com|savanta\.com|questmindshare\.com|researchnow\.com|maruvoice\.com|medallia\.com|delighted\.com|surveyjs\.io|usamp\.com|luc\.id|lucidhq\.com|zamplia\.com|sago\.com|schlesingergroup\.com|innovatemr\.com|opinionoutpost\.com|inboxdollars\.com|mypoints\.com|qmee\.com|five-surveys\.com|fivesurveys\.com|hey-cash\.com|heycash\.com|earnhaus\.com|surveys\.com|surveylion\.com|surveyrouter\.com|surveyb\.com|researchresults\.com|voxco\.com|neburesearch\.com|checkmarket\.com|snapsurveys\.com|questionworld\.com|panelbase\.net|acop\.com|globaltestmarket\.com|lifepointspanel\.com|mysurvey\.com|valopinions\.com|valuedopinions\.com|opinionworld\.com|e-rewards\.com|epollsurveys\.com|pineconeresearch\.com|mintvine\.com|crowdology\.com|panelpolls\.com|mobrog\.com|triaba\.com|surveoo\.com|surveyeah\.com|paidviewpoint\.com)$/i.test(host)) {
                 return true;
             }
             if (/^(?:surveys?|panel|research|study|studies|poll|polls|feedback|questionnaire|screener|cawi|wix)\./i.test(host)) {
@@ -2842,6 +2867,29 @@
         return false;
     }
 
+    function findScreenoutRerouteContinueLink(cachedRoots = null) {
+        try {
+            const roots = cachedRoots || collectDocumentRoots();
+            const directLink = queryAllInRoots(roots, 'a[href*="re-route=continue" i], a[href*="reroute=continue" i]')
+                .find(el => isElementVisible(el) && !isHudElement(el));
+            if (directLink) return directLink;
+
+            const bodyText = (document.body?.innerText || '').slice(0, 2500);
+            const hasRerouteOffer = /\b(another\s+survey\s+available|continue\s+with\s+(?:that|another)\s+survey|replacement\s+survey|same\s+reward)\b/i.test(bodyText) &&
+                /\b(screened\s+(?:you\s+)?out|did\s+not\s+qualify|quota\s+full|not\s+a\s+match)\b/i.test(bodyText);
+            if (!hasRerouteOffer) return null;
+
+            return queryAllInRoots(roots, 'a.button-primary, a.btn-primary, a.button, button.button-primary, button.btn-primary, a, button')
+                .find(el => {
+                    if (!isElementVisible(el) || isHudElement(el)) return false;
+                    const txt = (el.innerText || el.value || '').replace(/\s+/g, ' ').trim();
+                    return /^(continue|yes[,\s]+continue|try\s+another\s+survey)$/i.test(txt);
+                }) || null;
+        } catch (e) {
+            return null;
+        }
+    }
+
     function detectSurveyFailureEndPage(cachedRoots = null) {
         try {
             const roots = cachedRoots || collectDocumentRoots();
@@ -2853,13 +2901,17 @@
             if (hasActiveInputs) return false;
             if (findAllQuestionBlocksOnPage(roots).length > 0) return false;
 
+            // Allow screenout-with-reroute pages (e.g. r.prmin.net) to click Continue up to MAX_CONSECUTIVE_REROUTES times
+            if (findScreenoutRerouteContinueLink(roots) && getRerouteStreakCount() < MAX_CONSECUTIVE_REROUTES) {
+                return false;
+            }
+
             // Explicit InsightExpress / Kantar quota-full / no-surveys containers (#nosurveys, #nosurveys2)
             const noSurveyEl = queryAllInRoots(roots, '#nosurveys, #nosurveys2').find(el => isElementVisible(el));
             if (noSurveyEl) return true;
 
             const bodyText = (document.body?.innerText || '').slice(0, 3000);
-            // Explicit screenout-with-reroute pages (e.g. r.prmin.net "Sorry, this survey screened you out" + Continue/Cancel)
-            // and 403 / fatal technical issue pages MUST be treated as failures even if a Continue/Cancel link is present
+            // Explicit screenout-with-reroute pages (once reroute cap is hit) and 403 / fatal technical issue pages
             if (/\b(sorry[,\s]+this\s+survey\s+screened\s+you\s+out|screened\s+you\s+out|unfortunately[,\s]+you\s+(?:did\s+not|do\s+not)\s+qualify|there\s+has\s+been\s+an\s+issue\s+with\s+this\s+survey|please\s+close\s+this\s+window\s+and\s+try\s+another\s+survey)\b/i.test(bodyText)) {
                 return true;
             }
@@ -3258,6 +3310,29 @@
                         triggerAbort('Stopped on partner survey wall', 'info');
                     }
                     return;
+                }
+
+                // Screenout-with-reroute handler (e.g. r.prmin.net "Continue" for same-reward replacement survey)
+                const rerouteContinueLink = findScreenoutRerouteContinueLink(roots);
+                if (rerouteContinueLink && getRerouteStreakCount() < MAX_CONSECUTIVE_REROUTES) {
+                    const attemptNum = incrementRerouteStreak();
+                    clearSessionMemory();
+                    clearRedirectTrail();
+                    writeReloadStuckState('', 0);
+                    writeAutoFarmFlag(true);
+                    stampAutoFarmHandoff(false, true, { navigating: true });
+                    updateHUD(`Rerouting (${attemptNum}/${MAX_CONSECUTIVE_REROUTES})...`, 'farming');
+                    await abortableSleep(randomBetween(550, 950));
+                    if (abortRequested || !autoFarmActive) return;
+                    const prevRerouteUrl = location.href;
+                    await triggerNativeClick(rerouteContinueLink, null, null);
+                    await abortableSleep(2200);
+                    if (abortRequested || !autoFarmActive) return;
+                    if (location.href === prevRerouteUrl && rerouteContinueLink.href && /^https?:/i.test(rerouteContinueLink.href)) {
+                        location.href = rerouteContinueLink.href;
+                        await abortableSleep(1500);
+                    }
+                    continue;
                 }
 
                 // Screenout / 403 / fatal error check (double-checked after 1.1s so mid-render SPA pages never close prematurely)
