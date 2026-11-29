@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.72
+// @version      1.1.73
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -80,7 +80,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.72';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.73';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -1193,8 +1193,11 @@
                 const idMatch = href.match(/\/survey-clk\/([^/?#]+\/\d+)/i);
                 const id = idMatch ? idMatch[1] : (href || txt.slice(0, 60));
 
-                const providerImgAlt = (el.querySelector('img[alt]')?.getAttribute('alt') || '').trim();
-                const isPrime = /\/survey-clk\/prime-/i.test(href) || /\bprime\s*surveys?\b/i.test(providerImgAlt) || /primeearn\.com/i.test(href);
+                const providerImg = el.querySelector('img[class*="providerIcon" i], img[alt="Prime Surveys" i], img[alt]:not([alt=""])');
+                const providerImgAlt = (providerImg?.getAttribute('alt') || '').trim();
+                const providerImgSrc = (providerImg?.getAttribute('src') || '').trim();
+                const isPrimeIcon = providerImgSrc.startsWith('data:image/webp;base64,UklGRiYKAABXRUJQVlA4TBkKAAAvNsAPEE0obNu2gZqd');
+                const isPrime = isPrimeIcon || /\bprime\s*surveys?\b/i.test(providerImgAlt) || /\/survey-clk\/prime-|\/Prime(?:%20|\s)+Surveys\/|primeearn\.com/i.test(href);
 
                 // Parse star rating from Lucide star SVGs (full filled star = 1, halfStarForeground = 0.5, brand-surface = 0)
                 let stars = 0;
@@ -3189,6 +3192,7 @@
             let sameSignatureClicks = persistedStuck.count;
             let emptyIdleTicks = 0;
             let loadingWaitTicks = 0;
+            let gainWallScanPass = 0;
 
             while (autoFarmActive && !abortRequested) {
                 if (hasGlobalKillSince(autoFarmStartedAt)) {
@@ -3304,32 +3308,54 @@
                     if (cards.length > 0) {
                         const recentIds = new Set(readRecentPickedSurveys().map(it => it.id));
                         const isGainWall = cards.some(c => c.isGainCard);
-                        let eligible = cards;
+                        let available = [];
                         if (isGainWall) {
-                            eligible = cards.filter(c =>
-                                c.isPrime &&
-                                c.stars >= 4 &&
-                                c.mins >= 8 &&
-                                c.mins <= 30
-                            );
+                            const unpicked = cards.filter(c => !recentIds.has(c.id));
+                            // Pass 0: Strict Prime Surveys (4★+, 8-30 min) across all pages first
+                            const tier1Prime = unpicked.filter(c => c.isPrime && c.stars >= 4 && c.mins >= 8 && c.mins <= 30);
+                            if (tier1Prime.length > 0) {
+                                available = tier1Prime;
+                            } else if (gainWallScanPass >= 1) {
+                                // Pass 1: Still strictly prioritize Prime Surveys (8-30 min, then any <= 30 min) over CPX/others
+                                const tier2Prime = unpicked.filter(c => c.isPrime && c.mins >= 8 && c.mins <= 30);
+                                const tier3Prime = unpicked.filter(c => c.isPrime && (c.mins === 0 || c.mins <= 30));
+                                if (tier2Prime.length > 0) {
+                                    available = tier2Prime;
+                                } else if (tier3Prime.length > 0) {
+                                    available = tier3Prime;
+                                } else if (gainWallScanPass >= 2) {
+                                    // Pass 2: Only fall back to CPX/others if NO Prime Surveys exist on any page
+                                    const fallback4Star = unpicked.filter(c => c.stars >= 4 && c.mins >= 8 && c.mins <= 30);
+                                    const fallbackWindow = unpicked.filter(c => c.mins >= 8 && c.mins <= 30);
+                                    available = fallback4Star.length > 0 ? fallback4Star : (fallbackWindow.length > 0 ? fallbackWindow : unpicked);
+                                }
+                            }
+                        } else {
+                            available = cards.filter(c => !recentIds.has(c.id));
+                            if (available.length === 0) available = cards;
                         }
-                        let available = eligible.filter(c => !recentIds.has(c.id));
-                        if (available.length === 0 && !isGainWall) available = eligible;
 
                         if (isGainWall && available.length === 0) {
                             const nextPageBtn = queryAllInRoots(roots, '[class*="pagination" i] button[aria-label*="Next page" i], button[aria-label="Next page"]')
                                 .find(b => isElementVisible(b) && !b.disabled && !isHudElement(b));
                             if (nextPageBtn) {
                                 const pageInd = queryAllInRoots(roots, '[class*="pageIndicator" i]').find(el => isElementVisible(el))?.textContent?.trim() || '';
-                                updateHUD(pageInd ? `Scanning page ${pageInd}...` : 'Scanning next page...', 'farming');
+                                const passLabel = gainWallScanPass === 0 ? '4★+ Prime' : (gainWallScanPass === 1 ? 'Prime' : 'fallback');
+                                updateHUD(pageInd ? `Scanning ${passLabel} (${pageInd})...` : `Scanning ${passLabel}...`, 'farming');
                                 await triggerNativeClick(nextPageBtn, null, null);
                                 await abortableSleep(randomBetween(650, 1050));
                                 continue;
                             }
-                            // Reached last page with no matching Prime (4★+, 8-30m) survey — wait and rewind to page 1
-                            updateHUD('No 4★+ Prime (8-30m); waiting...', 'info');
-                            await abortableSleep(15000);
-                            if (abortRequested || !autoFarmActive) return;
+                            // Reached last page — rewind to page 1 and advance priority pass (0 -> 1 Prime fallback -> 2 other providers)
+                            if (gainWallScanPass < 2) {
+                                gainWallScanPass++;
+                                updateHUD(gainWallScanPass === 1 ? 'Rewinding for Prime Surveys...' : 'Rewinding for fallback...', 'farming');
+                            } else {
+                                gainWallScanPass = 0;
+                                updateHUD('No eligible surveys; waiting...', 'info');
+                                await abortableSleep(15000);
+                                if (abortRequested || !autoFarmActive) return;
+                            }
                             for (let backStep = 0; backStep < 12; backStep++) {
                                 const backRoots = collectDocumentRoots();
                                 const prevPageBtn = queryAllInRoots(backRoots, '[class*="pagination" i] button[aria-label*="Previous page" i], button[aria-label="Previous page"]')
@@ -3342,7 +3368,16 @@
                             continue;
                         }
 
-                        available.sort((a, b) => b.score - a.score);
+                        // Always rank Prime Surveys strictly ahead of non-Prime, then 4★+ ahead of lower stars, then score
+                        available.sort((a, b) => {
+                            if (Boolean(b.isPrime) !== Boolean(a.isPrime)) return b.isPrime ? 1 : -1;
+                            const aHighStar = (a.stars || 0) >= 4 ? 1 : 0;
+                            const bHighStar = (b.stars || 0) >= 4 ? 1 : 0;
+                            if (bHighStar !== aHighStar) return bHighStar - aHighStar;
+                            if ((b.stars || 0) !== (a.stars || 0)) return (b.stars || 0) - (a.stars || 0);
+                            return b.score - a.score;
+                        });
+                        gainWallScanPass = 0;
                         const chosen = available[0];
                         markSurveyPicked(chosen.id);
                         updateHUD('True Auto: picking survey...', 'farming');
