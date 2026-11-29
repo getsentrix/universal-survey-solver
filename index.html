@@ -17,6 +17,9 @@
         var isDark = saved ? saved === 'dark' : (prefersDark !== false);
         document.documentElement.classList.toggle('dark', isDark);
         document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
+        if (localStorage.getItem('gt_ever_had_key_v1') === '1') {
+          document.documentElement.classList.add('is-compact');
+        }
       } catch (e) {}
     })();
   </script>
@@ -870,32 +873,25 @@
       color: var(--text);
     }
 
-    /* Step 2 Launch Cards */
-    .launch-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 12px;
+    /* Step 2 Launch Row */
+    .launch-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 16px 18px;
+      border-radius: 12px;
+      border: 1px solid var(--accent-border);
+      background-color: color-mix(in srgb, var(--accent-soft) 55%, var(--surface-soft));
     }
 
-    .launch-tile {
+    .launch-row-info {
       display: flex;
       flex-direction: column;
-      justify-content: space-between;
-      gap: 16px;
-      padding: 18px;
-      border-radius: 12px;
-      border: 1px solid var(--border);
-      background-color: var(--surface-soft);
-      transition: border-color 160ms var(--ease);
-    }
-
-    .launch-tile:hover {
-      border-color: var(--border-strong);
-    }
-
-    .launch-tile.is-featured {
-      border-color: var(--accent-border);
-      background-color: color-mix(in srgb, var(--accent-soft) 55%, var(--surface-soft));
+      gap: 2px;
+      min-width: 0;
+      flex: 1 1 240px;
     }
 
     .tile-tag {
@@ -904,249 +900,31 @@
       font-weight: 600;
       text-transform: uppercase;
       letter-spacing: 0.04em;
-      color: var(--text-subtle);
-      margin-bottom: 6px;
-    }
-
-    .launch-tile.is-featured .tile-tag {
       color: var(--accent-text);
+      margin-bottom: 2px;
     }
 
     .tile-title {
-      font-size: 16px;
+      font-size: 15.5px;
       font-weight: 700;
       letter-spacing: -0.015em;
       color: var(--text);
     }
 
     .tile-desc {
-      margin: 4px 0 0;
+      margin: 2px 0 0;
       font-size: 13px;
       color: var(--text-muted);
       line-height: 1.45;
-    }
-
-    .tile-cta {
-      width: 100%;
-    }
-
-    /* Step 3 Annotated Floating Bar Diagram */
-    .hud-diagram-stage {
-      display: flex;
-      justify-content: center;
-      align-items: flex-start;
-      padding: 32px 16px 72px;
-      border-radius: 14px;
-      border: 1px solid var(--border);
-      background-color: var(--surface-soft);
-      overflow-x: auto;
-    }
-
-    .mock-hud {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      padding: 8px 10px 8px 14px;
-      border-radius: 999px;
-      background-color: #1f1f23;
-      color: #ececec;
-      box-shadow: var(--shadow-hud);
-      flex-shrink: 0;
-    }
-
-    .hud-slot {
-      position: relative;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-    }
-
-    .mock-status {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      height: 32px;
-      padding: 0 4px 0 2px;
-      cursor: default;
-    }
-
-    .mock-dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background-color: #10a37f;
-      flex-shrink: 0;
-    }
-
-    .mock-status-text {
-      font-size: 12.5px;
-      font-weight: 500;
-      color: #d4d4d8;
-      white-space: nowrap;
-    }
-
-    .mock-divider {
-      width: 1px;
-      height: 18px;
-      margin: 0 2px;
-      background-color: rgba(255, 255, 255, 0.14);
-      flex-shrink: 0;
-    }
-
-    .mock-btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      height: 32px;
-      padding: 0 13px;
-      border-radius: 999px;
-      background-color: rgba(255, 255, 255, 0.09);
-      color: #f4f4f5;
-      font-size: 12.5px;
-      font-weight: 500;
-      white-space: nowrap;
-      cursor: default;
-      transition: background-color 150ms var(--ease);
-    }
-
-    .hud-slot:hover .mock-btn {
-      background-color: rgba(255, 255, 255, 0.17);
-    }
-
-    .mock-btn.is-primary {
-      background-color: #f4f4f5;
-      color: #18181b;
-      font-weight: 600;
-    }
-
-    .hud-slot:hover .mock-btn.is-primary {
-      background-color: #ffffff;
-    }
-
-    .mock-btn.is-auto {
-      background-color: rgba(16, 185, 129, 0.2);
-      border: 1px solid rgba(16, 185, 129, 0.45);
-      color: #6ee7b7;
-    }
-
-    .hud-slot:hover .mock-btn.is-auto {
-      background-color: rgba(16, 185, 129, 0.3);
-    }
-
-    .mock-min {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      width: 32px;
-      height: 32px;
-      border-radius: 999px;
-      background: transparent;
-      color: #a1a1aa;
-      cursor: default;
-      transition: background-color 150ms var(--ease), color 150ms var(--ease);
-    }
-
-    .hud-slot:hover .mock-min {
-      background-color: rgba(255, 255, 255, 0.12);
-      color: #ffffff;
-    }
-
-    /* Downward Arrow + 1-2 Word Callout Under Each Button */
-    .hud-callout {
-      position: absolute;
-      top: calc(100% + 14px);
-      left: 50%;
-      transform: translateX(-50%);
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 4px;
-      pointer-events: none;
-      color: var(--text-subtle);
-      transition: color 150ms var(--ease), transform 150ms var(--ease);
-    }
-
-    .hud-arrow {
-      display: block;
-      opacity: 0.72;
-      transition: opacity 150ms var(--ease);
-    }
-
-    .hud-callout-label {
-      font-size: 11.5px;
-      font-weight: 600;
-      letter-spacing: -0.01em;
-      color: var(--text-muted);
-      white-space: nowrap;
-      line-height: 1.2;
-      transition: color 150ms var(--ease);
-    }
-
-    .hud-slot:hover .hud-callout {
-      color: var(--accent-text);
-      transform: translateX(-50%) translateY(2px);
-    }
-
-    .hud-slot:hover .hud-arrow {
-      opacity: 1;
-    }
-
-    .hud-slot:hover .hud-callout-label {
-      color: var(--text);
-    }
-
-    /* Shortcuts 2x2 Grid */
-    .shortcuts-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 10px;
-    }
-
-    .shortcut-item {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      padding: 12px 14px;
-      border-radius: 10px;
-      border: 1px solid var(--border);
-      background-color: var(--surface-soft);
-    }
-
-    .shortcut-info {
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-      min-width: 0;
-    }
-
-    .shortcut-name {
-      font-size: 13.5px;
-      font-weight: 600;
-      color: var(--text);
-    }
-
-    .shortcut-desc {
-      font-size: 12px;
-      color: var(--text-muted);
-    }
-
-    .kbd-pair {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      flex-shrink: 0;
-      font-size: 11px;
-      color: var(--text-subtle);
     }
 
     .kbd {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      min-width: 24px;
-      height: 24px;
-      padding: 0 6px;
+      min-width: 22px;
+      height: 22px;
+      padding: 0 5px;
       border-radius: 6px;
       border: 1px solid var(--border-strong);
       border-bottom-width: 2px;
@@ -1155,6 +933,97 @@
       font-size: 11px;
       font-weight: 500;
       color: var(--text);
+    }
+
+    /* Compact Mode (Returning / Already Configured Users) */
+    .compact-only {
+      display: none;
+    }
+
+    html.is-compact .compact-only {
+      display: inline-flex;
+    }
+
+    html.is-compact .first-run-only {
+      display: none !important;
+    }
+
+    html.is-compact .main {
+      padding: 26px 0 48px;
+      gap: 14px;
+    }
+
+    html.is-compact .hero {
+      gap: 4px;
+      padding-bottom: 2px;
+    }
+
+    html.is-compact .hero h1 {
+      font-size: clamp(22px, 3.6vw, 26px);
+    }
+
+    html.is-compact .hero p {
+      font-size: 14px;
+    }
+
+    html.is-compact .card {
+      padding: 16px 20px;
+      gap: 14px;
+      border-radius: 14px;
+    }
+
+    html.is-compact .card-header {
+      align-items: center;
+    }
+
+    html.is-compact .card h2 {
+      font-size: 16px;
+    }
+
+    html.is-compact .card-subtitle {
+      font-size: 13px;
+      margin-top: 2px;
+    }
+
+    html.is-compact .toggle-card,
+    html.is-compact .optional-summary {
+      padding: 16px 20px;
+      border-radius: 14px;
+    }
+
+    html.is-compact .optional-card {
+      border-radius: 14px;
+    }
+
+    html.is-compact .optional-content {
+      padding: 16px 20px 20px;
+    }
+
+    html.is-compact .collapsible-slot.is-open {
+      margin-top: 14px;
+    }
+
+    html.is-compact .section-divider {
+      margin-top: 4px;
+    }
+
+    html.is-compact .launch-row {
+      padding: 0;
+      border: 0;
+      background: transparent;
+      border-radius: 0;
+    }
+
+    html.is-compact .api-key-editor.is-collapsed {
+      display: none;
+    }
+
+    .card-header-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+      flex-wrap: wrap;
     }
 
     /* Optional Section Divider */
@@ -1553,55 +1422,19 @@
 
     @media (max-width: 640px) {
       .mini-steps,
-      .launch-grid,
-      .shortcuts-grid,
       .profile-grid {
         grid-template-columns: 1fr;
       }
 
       .card {
-        padding: 20px;
+        padding: 18px;
       }
 
       .optional-summary,
       .optional-content,
       .toggle-card {
-        padding-left: 20px;
-        padding-right: 20px;
-      }
-
-      .hud-diagram-stage {
-        padding: 26px 12px 66px;
-        justify-content: flex-start;
-      }
-
-      .mock-hud {
-        margin: 0 auto;
-        gap: 6px;
-        padding: 6px 8px 6px 12px;
-      }
-
-      .mock-btn {
-        height: 28px;
-        padding: 0 10px;
-        font-size: 12px;
-      }
-
-      .mock-status {
-        height: 28px;
-      }
-
-      .mock-min {
-        width: 28px;
-        height: 28px;
-      }
-
-      .hud-callout {
-        top: calc(100% + 12px);
-      }
-
-      .hud-callout-label {
-        font-size: 10.5px;
+        padding-left: 18px;
+        padding-right: 18px;
       }
 
       .progress-bar-group {
@@ -1673,11 +1506,11 @@
           </svg>
         </span>
       </div>
-      <p>Paste a free Google Gemini key, open any survey, and press <strong>Auto</strong> on the floating bar. That's all you need.</p>
+      <p id="heroSubtitle">Paste a free Google Gemini key, open <strong>gain.gg/surveys</strong>, and press <strong>Auto</strong> on the floating bar.</p>
     </section>
 
-    <!-- Simple 2-Step Checklist Bar -->
-    <div class="progress-card" aria-label="Setup progress">
+    <!-- Simple 2-Step Checklist Bar (hidden once set up) -->
+    <div id="progressCard" class="progress-card first-run-only" aria-label="Setup progress">
       <div class="progress-steps">
         <a href="#step-1" id="chipStep1" class="p-step">
           <span id="dotStep1" class="p-dot">1</span>
@@ -1685,7 +1518,7 @@
         </a>
         <a href="#step-2" id="chipStep2" class="p-step">
           <span id="dotStep2" class="p-dot">2</span>
-          <span>Open a survey</span>
+          <span>Open gain.gg/surveys</span>
         </a>
       </div>
       <div class="progress-bar-group">
@@ -1711,16 +1544,26 @@
     <section id="step-1" aria-labelledby="step-1-heading" class="card">
       <div class="card-header">
         <div class="card-title-row">
-          <span id="cardNum1" class="step-badge">1</span>
+          <span id="cardNum1" class="step-badge first-run-only">1</span>
           <div>
-            <h2 id="step-1-heading">Connect your free Gemini API key</h2>
-            <p class="card-subtitle">Google gives you a generous free key with no credit card. Your key stays private on your own browser.</p>
+            <div class="optional-title-line">
+              <h2 id="step-1-heading">Connect your free Gemini API key</h2>
+              <span id="compactKeyBadge" class="soft-badge compact-only">Saved</span>
+            </div>
+            <p id="step1Subtitle" class="card-subtitle">Google gives you a generous free key with no credit card. Your key stays private on your own browser.</p>
           </div>
         </div>
-        <span class="soft-badge">Free</span>
+        <div class="card-header-actions">
+          <span class="soft-badge first-run-only">Free</span>
+          <a href="https://aistudio.google.com/rate-limit?timeRange=last-1-day" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm compact-only">
+            <span>Rate Limits</span>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7"/><path d="M7 7h10v10"/></svg>
+          </a>
+          <button type="button" id="toggleKeyEditorBtn" class="btn btn-outline btn-sm compact-only" aria-expanded="false">Edit Key</button>
+        </div>
       </div>
 
-      <ol class="mini-steps">
+      <ol class="mini-steps first-run-only">
         <li class="mini-step">
           <span class="mini-step-num">STEP 1</span><br />
           Open <a href="https://aistudio.google.com/api-keys" target="_blank" rel="noopener noreferrer" class="text-link">Google AI Studio</a> and sign in with Google.
@@ -1735,7 +1578,7 @@
         </li>
       </ol>
 
-      <div class="field-box">
+      <div id="apiKeyEditor" class="field-box api-key-editor is-collapsed">
         <div class="field-top">
           <label for="apiKeyInput" class="field-label">Your Gemini API Key</label>
           <span id="keyStatusNote" class="field-status" role="status" aria-live="polite">Stored locally in Tampermonkey</span>
@@ -1766,7 +1609,7 @@
         </form>
       </div>
 
-      <details class="disclosure">
+      <details class="disclosure first-run-only">
         <summary>
           <span>Having trouble saving? Set it manually via Tampermonkey</span>
           <svg class="chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
@@ -1777,7 +1620,7 @@
         </div>
       </details>
 
-      <div style="margin-top: 12px; display: flex; align-items: center;">
+      <div class="first-run-only" style="display: flex; align-items: center;">
         <a href="https://aistudio.google.com/rate-limit?timeRange=last-1-day" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm">
           <span>View Rate Limits</span>
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7"/><path d="M7 7h10v10"/></svg>
@@ -1785,164 +1628,28 @@
       </div>
     </section>
 
-    <!-- STEP 2: LAUNCH A SURVEY -->
+    <!-- STEP 2: OPEN RECOMMENDED SITE -->
     <section id="step-2" aria-labelledby="step-2-heading" class="card">
-      <div class="card-header">
+      <div class="card-header first-run-only">
         <div class="card-title-row">
           <span id="cardNum2" class="step-badge">2</span>
           <div>
-            <h2 id="step-2-heading">Try it on a survey</h2>
-            <p class="card-subtitle">Once a survey opens, look for the small dark bar in the bottom-right corner and click <strong>Auto</strong> (or press <kbd class="kbd">Alt</kbd> + <kbd class="kbd">F</kbd>).</p>
+            <h2 id="step-2-heading">Open recommended website</h2>
+            <p class="card-subtitle">Pick any survey, let the page load, and click <strong>Auto</strong> (or press <kbd class="kbd">Alt</kbd> + <kbd class="kbd">F</kbd>).</p>
           </div>
         </div>
       </div>
 
-      <div class="launch-grid">
-        <div class="launch-tile">
-          <div>
-            <span class="tile-tag">Best for first test</span>
-            <div class="tile-title">Practice Demo Survey</div>
-            <p class="tile-desc">A safe test Google Form so you can watch the solver answer and click Next automatically.</p>
-          </div>
-          <a id="launchDemoBtn" href="https://docs.google.com/forms/d/e/1FAIpQLScvNyHDL5u75DLdKF_UMuHVCRGrV1H-IZNE74tbX4l9cUtVyQ/viewform" target="_blank" rel="noopener noreferrer" class="btn btn-outline tile-cta">
-            <span>Try Demo Survey</span>
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7"/><path d="M7 7h10v10"/></svg>
-          </a>
+      <div class="launch-row">
+        <div class="launch-row-info">
+          <span class="tile-tag">Recommended site</span>
+          <div class="tile-title">gain.gg/surveys</div>
+          <p class="tile-desc">Open a survey from the wall and turn on Auto-Farm.</p>
         </div>
-
-        <div class="launch-tile is-featured">
-          <div>
-            <span class="tile-tag">Recommended site</span>
-            <div class="tile-title">gain.gg/surveys</div>
-            <p class="tile-desc">Pick any survey from the wall, let the page load, then turn on Auto-Farm.</p>
-          </div>
-          <a id="launchSiteBtn" href="https://gain.gg/surveys" target="_blank" rel="noopener noreferrer" class="btn btn-primary tile-cta">
-            <span>Open gain.gg/surveys</span>
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7"/><path d="M7 7h10v10"/></svg>
-          </a>
-        </div>
-      </div>
-    </section>
-
-    <!-- STEP 3: MEET THE FLOATING BAR -->
-    <section id="step-3" aria-labelledby="step-3-heading" class="card">
-      <div class="card-header">
-        <div class="card-title-row">
-          <span class="step-badge">3</span>
-          <div>
-            <h2 id="step-3-heading">How the floating bar works</h2>
-            <p class="card-subtitle">This bar sits in the bottom-right corner of every survey page.</p>
-          </div>
-        </div>
-      </div>
-
-      <div class="hud-diagram-stage" role="img" aria-label="Floating bar buttons: Ready moves the bar, Solve fills the page, Next goes to the next page, Auto turns on auto-farm, and the dash hides the bar.">
-        <div class="mock-hud">
-          <div class="hud-slot">
-            <div class="mock-status">
-              <span class="mock-dot" aria-hidden="true"></span>
-              <span class="mock-status-text">Ready</span>
-            </div>
-            <div class="hud-callout">
-              <svg class="hud-arrow" width="12" height="22" viewBox="0 0 12 22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <line x1="6" y1="1" x2="6" y2="19"/>
-                <polyline points="2.5 15.5 6 19.5 9.5 15.5"/>
-              </svg>
-              <span class="hud-callout-label">Move bar</span>
-            </div>
-          </div>
-
-          <span class="mock-divider" aria-hidden="true"></span>
-
-          <div class="hud-slot">
-            <div class="mock-btn is-primary">
-              <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
-              <span>Solve</span>
-            </div>
-            <div class="hud-callout">
-              <svg class="hud-arrow" width="12" height="22" viewBox="0 0 12 22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <line x1="6" y1="1" x2="6" y2="19"/>
-                <polyline points="2.5 15.5 6 19.5 9.5 15.5"/>
-              </svg>
-              <span class="hud-callout-label">Fill page</span>
-            </div>
-          </div>
-
-          <div class="hud-slot">
-            <div class="mock-btn">
-              <span>Next</span>
-              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5l7 7-7 7"/></svg>
-            </div>
-            <div class="hud-callout">
-              <svg class="hud-arrow" width="12" height="22" viewBox="0 0 12 22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <line x1="6" y1="1" x2="6" y2="19"/>
-                <polyline points="2.5 15.5 6 19.5 9.5 15.5"/>
-              </svg>
-              <span class="hud-callout-label">Next page</span>
-            </div>
-          </div>
-
-          <div class="hud-slot">
-            <div class="mock-btn is-auto">
-              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
-              <span>Auto</span>
-            </div>
-            <div class="hud-callout">
-              <svg class="hud-arrow" width="12" height="22" viewBox="0 0 12 22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <line x1="6" y1="1" x2="6" y2="19"/>
-                <polyline points="2.5 15.5 6 19.5 9.5 15.5"/>
-              </svg>
-              <span class="hud-callout-label">Auto-farm</span>
-            </div>
-          </div>
-
-          <div class="hud-slot">
-            <div class="mock-min">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 12h12"/></svg>
-            </div>
-            <div class="hud-callout">
-              <svg class="hud-arrow" width="12" height="22" viewBox="0 0 12 22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <line x1="6" y1="1" x2="6" y2="19"/>
-                <polyline points="2.5 15.5 6 19.5 9.5 15.5"/>
-              </svg>
-              <span class="hud-callout-label">Hide</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div class="shortcuts-grid" role="list" aria-label="Keyboard shortcuts">
-        <div class="shortcut-item" role="listitem">
-          <div class="shortcut-info">
-            <span class="shortcut-name">Auto-Farm</span>
-            <span class="shortcut-desc">Solves &amp; advances hands-free</span>
-          </div>
-          <div class="kbd-pair"><kbd class="kbd">Alt</kbd>+<kbd class="kbd">F</kbd></div>
-        </div>
-
-        <div class="shortcut-item" role="listitem">
-          <div class="shortcut-info">
-            <span class="shortcut-name">Solve Page</span>
-            <span class="shortcut-desc">Answers current screen only</span>
-          </div>
-          <div class="kbd-pair"><kbd class="kbd">Alt</kbd>+<kbd class="kbd">A</kbd></div>
-        </div>
-
-        <div class="shortcut-item" role="listitem">
-          <div class="shortcut-info">
-            <span class="shortcut-name">Click Next</span>
-            <span class="shortcut-desc">Presses Next or Continue</span>
-          </div>
-          <div class="kbd-pair"><kbd class="kbd">Alt</kbd>+<kbd class="kbd">S</kbd></div>
-        </div>
-
-        <div class="shortcut-item" role="listitem">
-          <div class="shortcut-info">
-            <span class="shortcut-name">Instant Stop</span>
-            <span class="shortcut-desc">Pauses everything immediately</span>
-          </div>
-          <div class="kbd-pair"><kbd class="kbd">Alt</kbd>+<kbd class="kbd">X</kbd></div>
-        </div>
+        <a id="launchSiteBtn" href="https://gain.gg/surveys" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm">
+          <span>Open gain.gg/surveys</span>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7"/><path d="M7 7h10v10"/></svg>
+        </a>
       </div>
     </section>
 
@@ -2187,7 +1894,12 @@
       const keyStatusNote = document.getElementById('keyStatusNote');
 
       const launchSiteBtn = document.getElementById('launchSiteBtn');
-      const launchDemoBtn = document.getElementById('launchDemoBtn');
+      const heroSubtitle = document.getElementById('heroSubtitle');
+      const step1Heading = document.getElementById('step-1-heading');
+      const step1Subtitle = document.getElementById('step1Subtitle');
+      const compactKeyBadge = document.getElementById('compactKeyBadge');
+      const apiKeyEditor = document.getElementById('apiKeyEditor');
+      const toggleKeyEditorBtn = document.getElementById('toggleKeyEditorBtn');
       const trueAutoToggle = document.getElementById('trueAutoToggle');
       const trueAutoStateBadge = document.getElementById('trueAutoStateBadge');
       const trueAutoNote = document.getElementById('trueAutoNote');
@@ -2257,9 +1969,75 @@
       const CHECK_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
       const MINI_CHECK_SVG = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
 
+      const EVER_KEY_LS = 'gt_ever_had_key_v1';
+      const EVER_PROFILE_LS = 'gt_ever_changed_profile_v1';
+
       let bridgeConnected = false;
       let step1Done = false;
       let step2Done = false;
+      let savedMaskedKey = '';
+      let keyEditorManualOpen = false;
+      let everHadKey = false;
+      let everChangedProfile = false;
+      try {
+        everHadKey = localStorage.getItem(EVER_KEY_LS) === '1';
+        everChangedProfile = localStorage.getItem(EVER_PROFILE_LS) === '1';
+      } catch (e) {}
+
+      function markEverHadKey() {
+        everHadKey = true;
+        try { localStorage.setItem(EVER_KEY_LS, '1'); } catch (e) {}
+      }
+
+      function markEverChangedProfile() {
+        everChangedProfile = true;
+        try { localStorage.setItem(EVER_PROFILE_LS, '1'); } catch (e) {}
+      }
+
+      function syncLayoutMode() {
+        const isCompact = step1Done || (everHadKey && everChangedProfile);
+        rootEl.classList.toggle('is-compact', isCompact);
+
+        if (isCompact) {
+          if (heroSubtitle) {
+            heroSubtitle.innerHTML = 'Quick controls for your API key, <strong>gain.gg/surveys</strong>, and optional settings.';
+          }
+          if (step1Heading) step1Heading.textContent = 'Gemini API Key';
+          if (compactKeyBadge) {
+            compactKeyBadge.textContent = step1Done ? 'Saved' : 'Missing';
+            compactKeyBadge.classList.toggle('is-neutral', !step1Done);
+          }
+          if (step1Subtitle) {
+            step1Subtitle.textContent = step1Done
+              ? (savedMaskedKey ? `Connected (${savedMaskedKey}) · stored locally` : 'Connected · stored locally in Tampermonkey')
+              : 'Paste your Gemini API key below to reconnect.';
+          }
+          // Always keep editor open if key was cleared; otherwise follow toggle state
+          const showEditor = !step1Done || keyEditorManualOpen;
+          if (apiKeyEditor) apiKeyEditor.classList.toggle('is-collapsed', !showEditor);
+          if (toggleKeyEditorBtn) {
+            toggleKeyEditorBtn.setAttribute('aria-expanded', String(showEditor));
+            toggleKeyEditorBtn.textContent = showEditor ? 'Done' : 'Edit Key';
+          }
+        } else {
+          if (heroSubtitle) {
+            heroSubtitle.innerHTML = 'Paste a free Google Gemini key, open <strong>gain.gg/surveys</strong>, and press <strong>Auto</strong> on the floating bar.';
+          }
+          if (step1Heading) step1Heading.textContent = 'Connect your free Gemini API key';
+          if (step1Subtitle) {
+            step1Subtitle.textContent = 'Google gives you a generous free key with no credit card. Your key stays private on your own browser.';
+          }
+          if (apiKeyEditor) apiKeyEditor.classList.remove('is-collapsed');
+        }
+      }
+
+      if (toggleKeyEditorBtn) {
+        toggleKeyEditorBtn.addEventListener('click', () => {
+          keyEditorManualOpen = !keyEditorManualOpen;
+          syncLayoutMode();
+          if (keyEditorManualOpen && apiKeyInput) apiKeyInput.focus();
+        });
+      }
 
       // Auto-expand Saved Profile when opened via Tampermonkey menu (#step-profile)
       function checkHashOpen() {
@@ -2341,19 +2119,17 @@
         if (!bridgeConnected) return;
         window.dispatchEvent(new CustomEvent('gt:clear-api-key'));
         step1Done = false;
+        savedMaskedKey = '';
+        keyEditorManualOpen = true;
         apiKeyInput.value = '';
         apiKeyInput.placeholder = 'Paste your key here…';
         clearKeyBtn.classList.add('is-hidden');
         setKeyMessage('Saved key cleared', 'neutral');
         updateProgress();
+        syncLayoutMode();
       });
 
       launchSiteBtn.addEventListener('click', () => {
-        step2Done = true;
-        updateProgress();
-      });
-
-      launchDemoBtn.addEventListener('click', () => {
         step2Done = true;
         updateProgress();
       });
@@ -2841,7 +2617,10 @@
 
       try {
         const cachedProf = JSON.parse(localStorage.getItem(PROFILE_LS_KEY) || 'null');
-        if (cachedProf) fillProfileForm(cachedProf);
+        if (cachedProf && Object.values(cachedProf).some(Boolean)) {
+          markEverChangedProfile();
+          fillProfileForm(cachedProf);
+        }
       } catch (e) {}
 
       Object.values(profileFields).forEach((el) => {
@@ -2852,15 +2631,19 @@
 
       sampleProfileBtn.addEventListener('click', () => {
         const pick = SAMPLE_PERSONAS[Math.floor(Math.random() * SAMPLE_PERSONAS.length)];
+        markEverChangedProfile();
         fillProfileForm(pick);
         setProfileMessage('Sample filled — click Save Profile to apply', 'neutral');
+        syncLayoutMode();
       });
 
       profileForm.addEventListener('submit', (e) => {
         e.preventDefault();
         const data = readProfileForm();
         const hasAny = syncProfileSummary(data);
+        if (hasAny) markEverChangedProfile();
         try { localStorage.setItem(PROFILE_LS_KEY, JSON.stringify(data)); } catch (err) {}
+        syncLayoutMode();
         if (bridgeConnected) {
           window.dispatchEvent(new CustomEvent('gt:save-profile', { detail: { profile: data } }));
         } else {
@@ -2963,15 +2746,19 @@
 
         if (detail.hasSavedKey) {
           step1Done = true;
+          savedMaskedKey = detail.maskedKey || '';
+          markEverHadKey();
           clearKeyBtn.classList.remove('is-hidden');
           apiKeyInput.placeholder = `Saved: ${detail.maskedKey} (paste new key to replace)`;
           setKeyMessage(`Key saved (${detail.maskedKey})`, 'ok');
         } else {
           step1Done = false;
+          savedMaskedKey = '';
           clearKeyBtn.classList.add('is-hidden');
         }
 
         if (detail.profile && typeof detail.profile === 'object' && Object.values(detail.profile).some(Boolean)) {
+          markEverChangedProfile();
           fillProfileForm(detail.profile);
           try { localStorage.setItem(PROFILE_LS_KEY, JSON.stringify(detail.profile)); } catch (err) {}
           setProfileMessage('Synced with script', 'ok');
@@ -2988,6 +2775,7 @@
           renderSelfHealLogsUI(detail.selfHealLogCount, detail.selfHealLogText || '');
         }
         updateProgress();
+        syncLayoutMode();
       });
 
       window.addEventListener('gt:self-heal-logs-cleared', () => {
@@ -3018,11 +2806,15 @@
         const detail = e.detail || {};
         if (detail.ok) {
           step1Done = true;
+          savedMaskedKey = detail.maskedKey || '';
+          markEverHadKey();
+          keyEditorManualOpen = false;
           apiKeyInput.value = '';
           setKeyMessage(`Key saved (${detail.maskedKey})`, 'ok');
           saveKeyBtn.textContent = 'Saved ✓';
           setTimeout(() => { saveKeyBtn.textContent = 'Save Key'; }, 1800);
           updateProgress();
+          syncLayoutMode();
         } else {
           setKeyMessage(detail.message || 'Invalid API key', 'err');
         }
@@ -3078,6 +2870,7 @@
       }, 1400);
 
       updateProgress();
+      syncLayoutMode();
     })();
   </script>
 </body>
