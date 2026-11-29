@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.67
+// @version      1.1.68
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -80,7 +80,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.67';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.68';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -113,6 +113,7 @@
     const AF_HANDOFF_TTL_MS = 120 * 1000;
     const ACTIVE_LOCK_TTL_MS = 12 * 1000;
     const selfHealTriedSigs = new Set();
+    const TAB_BOOTED_AT = Date.now();
     const TAB_ID = (() => {
         try {
             let id = sessionStorage.getItem('__gt_tab_id_v1');
@@ -406,17 +407,17 @@
     function recordRedirectHopAndCheckLoop() {
         try {
             const now = Date.now();
-            const key = `${location.origin}${location.pathname}`.toLowerCase();
+            const key = `${location.origin}${location.pathname}${location.search}`.toLowerCase();
             const raw = gmGet(GM_KEY_REDIRECT_TRAIL, '');
             const parsed = raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : [];
             const recent = Array.isArray(parsed)
-                ? parsed.filter(h => h && h.key && (now - (h.ts || 0)) <= 25000)
+                ? parsed.filter(h => h && h.key && (now - (h.ts || 0)) <= 15000)
                 : [];
             recent.push({ key, ts: now });
             const trimmed = recent.slice(-12);
             gmSet(GM_KEY_REDIRECT_TRAIL, JSON.stringify(trimmed));
             const hitsOnCurrent = trimmed.filter(h => h.key === key).length;
-            return hitsOnCurrent >= 3;
+            return hitsOnCurrent >= 4;
         } catch (e) {
             return false;
         }
@@ -1541,6 +1542,7 @@
                     let payload = null;
                     try { payload = typeof newVal === 'string' ? JSON.parse(newVal) : newVal; } catch (e) { return; }
                     if (!payload || !payload.ts || (Date.now() - payload.ts) > 10000) return;
+                    if (payload.ts < TAB_BOOTED_AT) return;
                     if (isGainSurveyWallUrl()) return;
                     // If no gain.gg tab exists, the sender tab stays open to redirect itself in-place
                     if (!payload.hasGainWall && payload.senderTabId === TAB_ID) return;
@@ -1580,6 +1582,7 @@
     function returnToWallForTrueAuto(reason = 'Survey failed', msgType = 'error', opts = {}) {
         const onGainWall = isGainSurveyWallUrl(location.href);
         const shouldReturnToWall = isTrueAutoEnabled() && !onGainWall;
+        console.warn(`[Survey Solver] True Auto exit: reason="${reason}", url="${location.href}"`);
         triggerAbort(shouldReturnToWall ? `True Auto (${reason}) -> gain.gg` : `Stopped: ${reason}`, msgType);
         if (!shouldReturnToWall) return false;
         try {
@@ -2731,9 +2734,10 @@
             if (detectTimedNextDelayMs(roots) > 0) return false;
             const hasActiveInputs = queryAllInRoots(
                 roots,
-                'input:not([type="hidden"]), select, textarea, [role="radio"], [role="checkbox"], [role="listbox"][aria-expanded], [data-testid^="option-"]'
+                'input:not([type="hidden"]), select, textarea, [role="radio"], [role="checkbox"], [role="listbox"][aria-expanded], [data-testid^="option-"], .sq-atm1d-button, .sq-ranksort-card, .sq-cardrating-button, .qartstool ._rowpicker'
             ).some(el => isElementVisible(el) && !isHudElement(el));
             if (hasActiveInputs) return false;
+            if (findAllQuestionBlocksOnPage(roots).length > 0) return false;
         } catch (e) {}
 
         const bodyText = (document.body?.innerText || '').slice(0, 3000);
@@ -3058,21 +3062,27 @@
         try {
             const isRedirect = resumeMode === 'redirect';
             const isResume = Boolean(resumeMode);
-            if (isRedirect && !isOfferWallPage()) {
-                if (recordRedirectHopAndCheckLoop()) {
-                    clearRedirectTrail();
-                    clearSessionMemory();
-                    if (isTrueAutoEnabled()) {
-                        returnToWallForTrueAuto('redirect loop', 'error', { force: true, closeTab: true });
-                    } else {
-                        triggerAbort('Stopped: redirect loop', 'error');
-                    }
-                    return;
-                }
-            }
             if (isRedirect) {
                 updateHUD('Redirected: Auto-Farm...', 'farming');
                 await abortableSleep(randomBetween(SPD.reloadResume[0], SPD.reloadResume[1]));
+                if (abortRequested || !autoFarmActive) return;
+                if (!isOfferWallPage()) {
+                    const bootRoots = collectDocumentRoots();
+                    const bootBlocks = findAllQuestionBlocksOnPage(bootRoots);
+                    const bootNext = findNextOrSubmitButton(bootRoots);
+                    if (bootBlocks.length > 0 || bootNext) {
+                        clearRedirectTrail();
+                    } else if (recordRedirectHopAndCheckLoop()) {
+                        clearRedirectTrail();
+                        clearSessionMemory();
+                        if (isTrueAutoEnabled()) {
+                            returnToWallForTrueAuto('redirect loop', 'error', { force: true, closeTab: true });
+                        } else {
+                            triggerAbort('Stopped: redirect loop', 'error');
+                        }
+                        return;
+                    }
+                }
             } else if (isResume) {
                 updateHUD('Auto-Farm resuming...', 'farming');
                 await abortableSleep(randomBetween(SPD.reloadResume[0], SPD.reloadResume[1]));
@@ -3151,12 +3161,18 @@
                     return;
                 }
 
-                // Immediate screenout / 403 / fatal error check (including r.prmin.net screenout reroute screens)
+                // Screenout / 403 / fatal error check (double-checked after 1.1s so mid-render SPA pages never close prematurely)
                 if (detectSurveyFailureEndPage(roots)) {
-                    clearSessionMemory();
-                    writeReloadStuckState('', 0);
-                    returnToWallForTrueAuto('screened out', 'info', { force: true, closeTab: true });
-                    return;
+                    await abortableSleep(1100);
+                    if (abortRequested || !autoFarmActive) return;
+                    const confirmRoots = collectDocumentRoots();
+                    if (detectSurveyFailureEndPage(confirmRoots) && findAllQuestionBlocksOnPage(confirmRoots).length === 0) {
+                        clearSessionMemory();
+                        writeReloadStuckState('', 0);
+                        returnToWallForTrueAuto('screened out', 'info', { force: true, closeTab: true });
+                        return;
+                    }
+                    continue;
                 }
 
                 // Dismiss blocking PrimeEarn feedback modal ("What happened?") when visible on return
@@ -3641,9 +3657,15 @@
 
                 // Never spam Next when a visible validation error is on the page and standard rules solved nothing
                 const sigBeforeClick = getPageSignature(postRoots, postBlocks);
-                const hasBlockingValidationAlert = !solvedAnyOnPage && !aiHandledOnPage && Boolean(
+                const validationAlertTextRx = /\b(required|please\s+(?:enter|select|answer|provide|choose|complete|specify)|must\s+(?:be|enter|select|answer)|invalid|valid\s+number|error|at\s+least|at\s+most|no\s+more\s+than|maximum|minimum|too\s+(?:long|short)|cannot\s+be\s+(?:blank|empty)|answer\s+this|missing\s+response)\b/i;
+                const hasBlockingValidationAlert = !solvedAnyOnPage && !aiHandledOnPage && postBlocks.length > 0 && Boolean(
                     queryAllInRoots(postRoots, '[role="alert"], .survey-error, .question-error, .hasError, .invalid-feedback, [aria-invalid="true"]')
-                        .find(el => isElementVisible(el) && !isHudElement(el) && !isHiddenOrPromptInjectionElement(el) && ((el.innerText || '').trim().length > 4 || el.getAttribute('aria-invalid') === 'true'))
+                        .find(el => {
+                            if (!isElementVisible(el) || isHudElement(el) || isHiddenOrPromptInjectionElement(el)) return false;
+                            if (el.getAttribute('aria-invalid') === 'true') return true;
+                            const txt = (el.innerText || '').replace(/\s+/g, ' ').trim();
+                            return txt.length > 4 && txt.length < 300 && validationAlertTextRx.test(txt);
+                        })
                 );
                 if (hasBlockingValidationAlert) {
                     const rescued = await attemptLastResortAiNavigation('validation_error_before_next', postRoots, postBlocks, sigBeforeClick);
