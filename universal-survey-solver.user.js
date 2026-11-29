@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.75
+// @version      1.1.76
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -81,7 +81,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.75';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.76';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -1242,8 +1242,9 @@
                 }
 
                 const effMins = mins > 0 ? mins : 12;
-                const score = (reward / effMins) + (stars * 5);
-                cards.push({ el, id, text: txt, score, isGainCard: true, isPrime, mins, stars, reward });
+                const cpm = reward / effMins;
+                const score = cpm + (stars * 2);
+                cards.push({ el, id, text: txt, score, cpm, isGainCard: true, isPrime, mins, stars, reward });
             }
         }
 
@@ -3387,23 +3388,29 @@
                         let available = [];
                         if (isGainWall) {
                             const unpicked = cards.filter(c => !recentIds.has(c.id));
-                            // Pass 0: Strict Prime Surveys (4★+, 8-30 min) across all pages first
-                            const tier1Prime = unpicked.filter(c => c.isPrime && c.stars >= 4 && c.mins >= 8 && c.mins <= 30);
+                            // Pass 0: Prime Surveys with reasonable time (5-25m) and solid pay (>=200 coins, >=25 coins/min)
+                            const tier1Prime = unpicked.filter(c =>
+                                c.isPrime &&
+                                c.mins >= 5 && c.mins <= 25 &&
+                                c.reward >= 200 &&
+                                (c.cpm || 0) >= 25
+                            );
                             if (tier1Prime.length > 0) {
                                 available = tier1Prime;
                             } else if (gainWallScanPass >= 1) {
-                                // Pass 1: Still strictly prioritize Prime Surveys (8-30 min, then any <= 30 min) over CPX/others
-                                const tier2Prime = unpicked.filter(c => c.isPrime && c.mins >= 8 && c.mins <= 30);
-                                const tier3Prime = unpicked.filter(c => c.isPrime && (c.mins === 0 || c.mins <= 30));
+                                // Pass 1: Broader Prime Surveys (4-30m, >=100 coins) still prioritized over CPX/others
+                                const tier2Prime = unpicked.filter(c =>
+                                    c.isPrime &&
+                                    c.mins >= 4 && c.mins <= 30 &&
+                                    c.reward >= 100
+                                );
                                 if (tier2Prime.length > 0) {
                                     available = tier2Prime;
-                                } else if (tier3Prime.length > 0) {
-                                    available = tier3Prime;
                                 } else if (gainWallScanPass >= 2) {
-                                    // Pass 2: Only fall back to CPX/others if NO Prime Surveys exist on any page
-                                    const fallback4Star = unpicked.filter(c => c.stars >= 4 && c.mins >= 8 && c.mins <= 30);
-                                    const fallbackWindow = unpicked.filter(c => c.mins >= 8 && c.mins <= 30);
-                                    available = fallback4Star.length > 0 ? fallback4Star : (fallbackWindow.length > 0 ? fallbackWindow : unpicked);
+                                    // Pass 2: Fallback to other providers with reasonable time (4-30m) & pay
+                                    const fallbackGood = unpicked.filter(c => c.mins >= 4 && c.mins <= 30 && c.reward >= 150 && (c.cpm || 0) >= 20);
+                                    const fallbackWindow = unpicked.filter(c => c.mins >= 4 && c.mins <= 30 && c.reward >= 100);
+                                    available = fallbackGood.length > 0 ? fallbackGood : (fallbackWindow.length > 0 ? fallbackWindow : unpicked);
                                 }
                             }
                         } else {
@@ -3416,13 +3423,13 @@
                                 .find(b => isElementVisible(b) && !b.disabled && !isHudElement(b));
                             if (nextPageBtn) {
                                 const pageInd = queryAllInRoots(roots, '[class*="pageIndicator" i]').find(el => isElementVisible(el))?.textContent?.trim() || '';
-                                const passLabel = gainWallScanPass === 0 ? '4★+ Prime' : (gainWallScanPass === 1 ? 'Prime' : 'fallback');
+                                const passLabel = gainWallScanPass === 0 ? 'best Prime' : (gainWallScanPass === 1 ? 'Prime' : 'fallback');
                                 updateHUD(pageInd ? `Scanning ${passLabel} (${pageInd})...` : `Scanning ${passLabel}...`, 'farming');
                                 await triggerNativeClick(nextPageBtn, null, null);
                                 await abortableSleep(randomBetween(650, 1050));
                                 continue;
                             }
-                            // Reached last page — rewind to page 1 and advance priority pass (0 -> 1 Prime fallback -> 2 other providers)
+                            // Reached last page — rewind to page 1 and advance priority pass (0 -> 1 broader Prime -> 2 other providers)
                             if (gainWallScanPass < 2) {
                                 gainWallScanPass++;
                                 updateHUD(gainWallScanPass === 1 ? 'Rewinding for Prime Surveys...' : 'Rewinding for fallback...', 'farming');
@@ -3444,19 +3451,19 @@
                             continue;
                         }
 
-                        // Always rank Prime Surveys strictly ahead of non-Prime, then 4★+ ahead of lower stars, then score
+                        // Always rank Prime Surveys strictly ahead of non-Prime, then best coins/min score, then higher reward
                         available.sort((a, b) => {
                             if (Boolean(b.isPrime) !== Boolean(a.isPrime)) return b.isPrime ? 1 : -1;
-                            const aHighStar = (a.stars || 0) >= 4 ? 1 : 0;
-                            const bHighStar = (b.stars || 0) >= 4 ? 1 : 0;
-                            if (bHighStar !== aHighStar) return bHighStar - aHighStar;
-                            if ((b.stars || 0) !== (a.stars || 0)) return (b.stars || 0) - (a.stars || 0);
-                            return b.score - a.score;
+                            if (b.score !== a.score) return b.score - a.score;
+                            return (b.reward || 0) - (a.reward || 0);
                         });
                         gainWallScanPass = 0;
                         const chosen = available[0];
                         markSurveyPicked(chosen.id);
-                        updateHUD('True Auto: picking survey...', 'farming');
+                        const pickTag = chosen.isGainCard
+                            ? `${chosen.isPrime ? 'Prime' : 'Survey'} ${Math.round(chosen.reward || 0)}c/${chosen.mins || '?'}m`
+                            : 'survey';
+                        updateHUD(`Picking ${pickTag}...`, 'farming');
                         await abortableSleep(randomBetween(700, 1200));
                         if (abortRequested || !autoFarmActive) return;
                         if (document.hidden || isOtherTabLockActive()) continue;
