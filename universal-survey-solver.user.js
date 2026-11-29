@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.70
+// @version      1.1.71
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -80,7 +80,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.70';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.71';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -1174,7 +1174,7 @@
                 const href = el.getAttribute('href') || '';
                 const txt = (el.innerText || '').replace(/\s+/g, ' ').trim();
                 const minM = txt.match(/\b(\d+)\s*min\b/i);
-                const mins = minM ? Math.max(1, parseInt(minM[1], 10)) : 12;
+                const mins = minM ? Math.max(1, parseInt(minM[1], 10)) : 0;
                 const hrefRewardM = href.match(/\/survey-clk\/[^/]+\/[^/]+\/[^/]+\/(\d+(?:\.\d+)?)(?:[/?#]|$)/i);
                 const rewardNodes = Array.from(el.querySelectorAll('[class*="coins" i], [class*="reward" i], [class*="payout" i]'));
                 const rewardTxt = rewardNodes.map(n => (n.textContent || '').trim()).find(t => /^\d+(?:,\d{3})*(?:\.\d+)?$/.test(t)) || '';
@@ -1183,7 +1183,29 @@
                 const reward = parseFloat(String(rewardRaw).replace(/,/g, '')) || 0;
                 const idMatch = href.match(/\/survey-clk\/([^/?#]+\/\d+)/i);
                 const id = idMatch ? idMatch[1] : (href || txt.slice(0, 60));
-                cards.push({ el, id, text: txt, score: reward / mins });
+
+                const providerImgAlt = (el.querySelector('img[alt]')?.getAttribute('alt') || '').trim();
+                const isPrime = /\/survey-clk\/prime-/i.test(href) || /\bprime\s*surveys?\b/i.test(providerImgAlt) || /primeearn\.com/i.test(href);
+
+                // Parse star rating from Lucide star SVGs (full filled star = 1, halfStarForeground = 0.5, brand-surface = 0)
+                let stars = 0;
+                const starSvgs = Array.from(el.querySelectorAll('svg.lucide-star, svg[class*="star" i]'));
+                for (const svg of starSvgs) {
+                    const cls = typeof svg.className === 'string' ? svg.className : (svg.className?.baseVal || '');
+                    if (/halfStarBackground/i.test(cls)) continue;
+                    const fill = (svg.getAttribute('fill') || '').trim().toLowerCase();
+                    const isFilled = Boolean(fill && fill !== 'none' && fill !== 'transparent' && !fill.includes('brand-surface'));
+                    if (!isFilled) continue;
+                    if (/halfStarForeground/i.test(cls) || svg.closest('[class*="halfStarContainer" i]')) {
+                        stars += 0.5;
+                    } else {
+                        stars += 1;
+                    }
+                }
+
+                const effMins = mins > 0 ? mins : 12;
+                const score = (reward / effMins) + (stars * 5);
+                cards.push({ el, id, text: txt, score, isGainCard: true, isPrime, mins, stars, reward });
             }
         }
 
@@ -3214,8 +3236,45 @@
                     const cards = findOfferWallSurveyCards(roots);
                     if (cards.length > 0) {
                         const recentIds = new Set(readRecentPickedSurveys().map(it => it.id));
-                        let available = cards.filter(c => !recentIds.has(c.id));
-                        if (available.length === 0) available = cards;
+                        const isGainWall = cards.some(c => c.isGainCard);
+                        let eligible = cards;
+                        if (isGainWall) {
+                            eligible = cards.filter(c =>
+                                c.isPrime &&
+                                c.stars >= 4 &&
+                                c.mins >= 8 &&
+                                c.mins <= 30
+                            );
+                        }
+                        let available = eligible.filter(c => !recentIds.has(c.id));
+                        if (available.length === 0 && !isGainWall) available = eligible;
+
+                        if (isGainWall && available.length === 0) {
+                            const nextPageBtn = queryAllInRoots(roots, '[class*="pagination" i] button[aria-label*="Next page" i], button[aria-label="Next page"]')
+                                .find(b => isElementVisible(b) && !b.disabled && !isHudElement(b));
+                            if (nextPageBtn) {
+                                const pageInd = queryAllInRoots(roots, '[class*="pageIndicator" i]').find(el => isElementVisible(el))?.textContent?.trim() || '';
+                                updateHUD(pageInd ? `Scanning page ${pageInd}...` : 'Scanning next page...', 'farming');
+                                await triggerNativeClick(nextPageBtn, null, null);
+                                await abortableSleep(randomBetween(650, 1050));
+                                continue;
+                            }
+                            // Reached last page with no matching Prime (4★+, 8-30m) survey — wait and rewind to page 1
+                            updateHUD('No 4★+ Prime (8-30m); waiting...', 'info');
+                            await abortableSleep(15000);
+                            if (abortRequested || !autoFarmActive) return;
+                            for (let backStep = 0; backStep < 12; backStep++) {
+                                const backRoots = collectDocumentRoots();
+                                const prevPageBtn = queryAllInRoots(backRoots, '[class*="pagination" i] button[aria-label*="Previous page" i], button[aria-label="Previous page"]')
+                                    .find(b => isElementVisible(b) && !b.disabled && !isHudElement(b));
+                                if (!prevPageBtn) break;
+                                await triggerNativeClick(prevPageBtn, null, null);
+                                await abortableSleep(260);
+                                if (abortRequested || !autoFarmActive) return;
+                            }
+                            continue;
+                        }
+
                         available.sort((a, b) => b.score - a.score);
                         const chosen = available[0];
                         markSurveyPicked(chosen.id);
@@ -3804,17 +3863,17 @@
         const roots = cachedRoots || collectDocumentRoots();
         const rawCandidates = queryAllInRoots(
             roots,
-            '#btn_continue, #NextButton, #survey-button, a.survey-button, #cm-NextButton, #movenextbtn, #movesubmitbtn, #sg_NextButton, #sg_SubmitButton, input[name="sGizmoNextButton"], input[name="sGizmoSubmitButton"], .sg-next-button, .sg-submit-button, .cf-navigation-next, .cf-navigation__button, .cm-navigation-next-button, #submitQuestion, #next, .NextButton, [data-test-id="ps-qualification-next-button"] button, [data-test-id="ps-start-survey-btn"] button, [data-test-id="ps-common-actions-button"], [data-testid="confirm-selection"], [data-testid="submit-text"], [data-testid*="confirm" i][tabindex="0"], [data-testid*="next" i][tabindex="0"], [data-testid*="continue" i][tabindex="0"], [data-testid*="submit" i][tabindex="0"], input[type="submit"], button[type="submit"], input[type="button"], input[type="image"], button, a[role="button"], [role="button"], a.btn, a.button, a[class*="button" i], a[id*="submit" i], a[id*="next" i], a[id*="continue" i], a[class*="next" i], a[class*="continue" i]'
+            '#btn_continue, #NextButton, #survey-button, a.survey-button, #ctl00_Content_btnContinue, input[id$="_btnContinue" i], input[name$="$btnContinue" i], #cm-NextButton, #movenextbtn, #movesubmitbtn, #sg_NextButton, #sg_SubmitButton, input[name="sGizmoNextButton"], input[name="sGizmoSubmitButton"], .sg-next-button, .sg-submit-button, .cf-navigation-next, .cf-navigation__button, .cm-navigation-next-button, #submitQuestion, #next, .NextButton, [data-test-id="ps-qualification-next-button"] button, [data-test-id="ps-start-survey-btn"] button, [data-test-id="ps-common-actions-button"], [data-testid="confirm-selection"], [data-testid="submit-text"], [data-testid*="confirm" i][tabindex="0"], [data-testid*="next" i][tabindex="0"], [data-testid*="continue" i][tabindex="0"], [data-testid*="submit" i][tabindex="0"], input[type="submit"], button[type="submit"], input[type="button"], input[type="image"], button, a[role="button"], [role="button"], a.btn, a.button, a[class*="button" i], a[id*="submit" i], a[id*="next" i], a[id*="continue" i], a[class*="next" i], a[class*="continue" i]'
         );
 
-        const knownForwardIds = /^(next\d*|continue|submit|submitOk|btn_continue|btnAccept|acceptBtn|NextButton|cm-NextButton|movenextbtn|movesubmitbtn|sg_NextButton|sg_SubmitButton|sGizmoNextButton|sGizmoSubmitButton|submitQuestion\d*|submitButton|submitBtn|submit_btn|btnSubmit|next_button|forwardbutton|btnNext|nextBtn|next-button|continue-button|submit-button|continue_btn|next_btn|ps-qualification-next-button|ps-start-survey-btn|ps-common-actions-button|confirm-selection|submit-text|survey-button)$/i;
+        const knownForwardIds = /^(next\d*|continue|submit|submitOk|btn_continue|btnAccept|acceptBtn|NextButton|cm-NextButton|movenextbtn|movesubmitbtn|sg_NextButton|sg_SubmitButton|sGizmoNextButton|sGizmoSubmitButton|submitQuestion\d*|submitButton|submitBtn|submit_btn|btnSubmit|next_button|forwardbutton|btnNext|nextBtn|next-button|continue-button|submit-button|continue_btn|next_btn|ps-qualification-next-button|ps-start-survey-btn|ps-common-actions-button|confirm-selection|submit-text|survey-button|ctl00_Content_btnContinue|btnContinue)$/i;
         const nextWordRx = /^(next|continue|submit|proceed|forward|participate|take\s*(?:the\s*)?survey(?:\s*now)?|go\s*to\s*(?:the\s*)?survey(?:\s*now)?|launch\s*(?:the\s*)?survey(?:\s*now)?|enter\s*(?:the\s*)?survey(?:\s*now)?|next\s*page|next\s*question|save\s*(?:&|and)\s*continue|start|start\s*(?:the\s*)?survey(?:\s*now)?|begin(?:\s*(?:the\s*)?survey(?:\s*now)?)?|get\s*started|let'?s\s*go|accept|agree|agree\s*(?:&|and)\s*continue|accept\s*(?:&|and)\s*continue|i\s*agree|i\s*accept|finish|complete|done|confirm|confirm\s*(?:my\s*)?selections?|send)$/i;
         const forwardArrowOnlyRx = /^(?:[>>»›→➜➔▶▸►➡❯❱⇒⇨⟶⟹]+|->+)$/;
         const backArrowOnlyRx = /^(?:[<<«‹←◀◂◄⬅❮❰⇐⇦↩↶⟵⟸]+|<-+)$/;
         const rejectTextRx = /\b(back|goback|go\s*back|step\s*back|previous|prev|return|prior|earlier|undo|cancel|exit|logout|log\s*out|close|disagree|decline|no\s*thanks|skip\s*survey|skip\s*question|can'?t\s*answer|quit|reset|clear|privacy|terms|cookie|help|support|contact\s*(?:form\s*)?owner|edit\s*(?:this\s*)?form|arrow_back(?:_ios(?:_new)?)?|navigate_before|chevron_left|keyboard_arrow_left|arrow_left|west)\b/i;
         const rejectAttrWordRx = /\b(back|goback|go\s*back|prev|previous|cancel|exit|close|logout|reset|clear|undo|return|skip\s*question|arrow\s*left|chevron\s*left|angle\s*left|caret\s*left|icon\s*left|p\s*btn\s*icon\s*left)\b/i;
         const rejectAttrCompactRx = /(?:^|[\s_-])(?:moveprev(?:btn)?|moveback(?:btn)?|goback|backbtn|prevbtn|previousbtn|btnback|btnprev|GeGHKb|X5DuWc|CHu7sb|FqYDPb)(?:$|[\s_-])/i;
-        const forwardAttrRx = /(?:^|[\s_-])(btn_continue|continue|nextbutton|next[-_]?button|next[-_]?btn|continue[-_]?btn|submit[-_]?btn|submitquestion\d*|submitbutton|start[-_]?survey[-_]?btn|survey[-_]?button|cf[-_]?navigation[-_]?next|cm[-_]?navigation[-_]?next[-_]?button|cm[-_]?nextbutton|movenext|nextpage|chevron[-_]?right|arrow[-_]?right|feather-arrow-right|forward|next\d*)(?:$|[\s_-])/i;
+        const forwardAttrRx = /(?:^|[\s_-])(btn_continue|btnContinue|ctl00_Content_btnContinue|continue|nextbutton|next[-_]?button|next[-_]?btn|continue[-_]?btn|submit[-_]?btn|submitquestion\d*|submitbutton|start[-_]?survey[-_]?btn|survey[-_]?button|cf[-_]?navigation[-_]?next|cm[-_]?navigation[-_]?next[-_]?button|cm[-_]?nextbutton|movenext|nextpage|chevron[-_]?right|arrow[-_]?right|feather-arrow-right|forward|next\d*)(?:$|[\s_-])/i;
         const splitAttrWords = (s) => String(s || '').replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ');
         const isLeftPointingSvg = (btn) => {
             if (btn.querySelector('.p-btn-icon--left, [class*="arrow-left" i], [class*="chevron-left" i], [class*="angle-left" i], [class*="caret-left" i], [data-icon*="left" i], [data-icon*="back" i]')) return true;
@@ -3891,7 +3950,7 @@
                 btn.alt,
                 hostTitle
             ].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
-            const onclickAttr = (btn.getAttribute('onclick') || '').replace(/\breturn\b/gi, ' ');
+            const onclickAttr = (btn.getAttribute('onclick') || '').replace(/\b(?:return|__doPostBack|doPostBack|postBack)\b/gi, ' ');
             const attrSig = `${btn.id || ''} ${btn.name || ''} ${btn.value || ''} ${selfSrcName} ${btn.getAttribute('aria-label') || ''} ${btn.title || ''} ${btn.getAttribute('data-test-id') || ''} ${btn.getAttribute('data-testid') || ''} ${btn.getAttribute('data-action') || ''} ${btn.getAttribute('data-direction') || ''} ${btn.getAttribute('data-nav') || ''} ${btn.getAttribute('jsname') || ''} ${onclickAttr} ${typeof btn.className === 'string' ? btn.className : ''} ${childMeta} ${hostTestId} ${hostClass}`;
             const splitAttrSig = splitAttrWords(attrSig);
 
@@ -3913,7 +3972,7 @@
             }
 
             let score = 0;
-            const isKnownId = knownForwardIds.test(btn.id || '') || knownForwardIds.test(btn.getAttribute('name') || '') || knownForwardIds.test(btn.getAttribute('data-test-id') || '') || knownForwardIds.test(btn.getAttribute('data-testid') || '') || knownForwardIds.test(hostTestId) || btn.classList.contains('sg-next-button') || btn.classList.contains('sg-submit-button') || btn.classList.contains('survey-button');
+            const isKnownId = knownForwardIds.test(btn.id || '') || knownForwardIds.test(btn.getAttribute('name') || '') || knownForwardIds.test(btn.getAttribute('data-test-id') || '') || knownForwardIds.test(btn.getAttribute('data-testid') || '') || knownForwardIds.test(hostTestId) || btn.classList.contains('sg-next-button') || btn.classList.contains('sg-submit-button') || btn.classList.contains('survey-button') || /(?:^|[_$])btnContinue$/i.test(btn.id || '') || /(?:^|[_$])btnContinue$/i.test(btn.getAttribute('name') || '');
             const isExactWord = nextWordRx.test(normalized);
             const isArrowOnly = !normalized && (forwardArrowOnlyRx.test(rawLabel) || (!rawLabel && !!btn.querySelector('.p-btn-icon--right svg, svg, [class*="chevron-right" i], [class*="arrow-right" i]')));
             const isForwardAttr = forwardAttrRx.test(attrSig) || !!btn.querySelector('.p-btn-icon--right');
