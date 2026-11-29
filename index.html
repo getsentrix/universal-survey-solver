@@ -2146,14 +2146,13 @@
         <span class="modal-icon is-accent" aria-hidden="true">
           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
         </span>
-        <h2 id="sendLogsModalTitle" class="modal-title">Send AI Fallback Logs</h2>
+        <h2 id="sendLogsModalTitle" class="modal-title">Send Logs</h2>
       </div>
       <p id="sendLogsModalDesc" class="modal-body">
-        Your logs are uploaded automatically to a temporary paste link and attached to the email—no raw prompt text in the email body.
+        Creates a share URL for your logs so you can copy it or email it.
       </p>
       <div class="modal-email-row">
-        <span id="pasteLinkStatus">Uploading logs…</span>
-        <button type="button" id="copyPasteUrlBtn" class="btn btn-sm btn-outline is-hidden" style="height:28px;padding:0 10px;font-size:12px;">Copy Link</button>
+        <span id="pasteLinkStatus">Creating share URL…</span>
         <button type="button" id="retryPasteUploadBtn" class="btn btn-sm btn-outline is-hidden" style="height:28px;padding:0 10px;font-size:12px;">Retry</button>
       </div>
       <div class="modal-email-row">
@@ -2161,8 +2160,9 @@
         <button type="button" id="copyLogEmailBtn" class="btn btn-sm btn-outline" style="height:28px;padding:0 10px;font-size:12px;">Copy</button>
       </div>
       <div class="modal-actions">
-        <a id="openGmailLogsLink" href="https://mail.google.com/mail/?view=cm&amp;fs=1&amp;to=privacy.elliptic748@slmails.com" target="_blank" rel="noopener noreferrer" class="btn btn-accent is-disabled" aria-disabled="true">Uploading logs…</a>
-        <a id="openMailtoLogsLink" href="mailto:privacy.elliptic748@slmails.com" class="btn btn-outline is-disabled" aria-disabled="true">Open Default Mail App</a>
+        <a id="openGmailLogsLink" href="https://mail.google.com/mail/?view=cm&amp;fs=1&amp;to=privacy.elliptic748@slmails.com" target="_blank" rel="noopener noreferrer" class="btn btn-accent is-disabled" aria-disabled="true">Creating share URL…</a>
+        <button type="button" id="copyPasteUrlBtn" class="btn btn-outline" disabled>Copy Share URL</button>
+        <a id="openMailtoLogsLink" href="mailto:privacy.elliptic748@slmails.com" class="btn btn-outline is-disabled" aria-disabled="true">Email via Default Mail App</a>
         <button type="button" id="sendLogsCloseBtn" class="btn btn-danger-outline">Close</button>
       </div>
     </div>
@@ -2542,7 +2542,10 @@
           openGmailLogsLink.href = gmailHref;
           openGmailLogsLink.classList.toggle('is-disabled', !ready);
           openGmailLogsLink.setAttribute('aria-disabled', String(!ready));
-          openGmailLogsLink.textContent = ready ? 'Open in Gmail (Chrome)' : 'Uploading logs…';
+          openGmailLogsLink.textContent = ready ? 'Email Share URL (Gmail)' : 'Creating share URL…';
+        }
+        if (copyPasteUrlBtn) {
+          copyPasteUrlBtn.disabled = !(ready && Boolean(pasteUrl));
         }
         if (openMailtoLogsLink) {
           openMailtoLogsLink.href = mailtoHref;
@@ -2551,56 +2554,78 @@
         }
       }
 
-      function startPasteUploadForModal() {
-        clearTimeout(pasteUploadTimeout);
+      async function uploadLogsDirectlyFromSite(logText) {
+        const text = String(logText || '').trim();
+        if (!text) throw new Error('No logs');
+
+        const providers = [
+          async () => {
+            const res = await fetch('https://api.mclo.gs/1/log', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+              body: `content=${encodeURIComponent(text)}`
+            });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json();
+            if (!data || !data.success || !data.url) throw new Error(data?.error || 'Bad response');
+            return String(data.url);
+          },
+          async () => {
+            const res = await fetch('https://bytebin.lucko.me/post', {
+              method: 'POST',
+              headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+              body: text
+            });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json();
+            if (!data || !data.key) throw new Error('Missing key');
+            return `https://bytebin.lucko.me/${data.key}`;
+          }
+        ];
+
+        let lastErr = null;
+        for (const run of providers) {
+          try {
+            return await run();
+          } catch (err) {
+            lastErr = err;
+          }
+        }
+        throw lastErr || new Error('Upload failed');
+      }
+
+      let pasteUploadInFlight = false;
+
+      async function startPasteUploadForModal() {
         const curSig = getLogTextSignature(cachedSelfHealLogText, cachedSelfHealLogCount);
         if (cachedPasteUrl && cachedPasteSig === curSig) {
           if (pasteLinkStatus) pasteLinkStatus.textContent = cachedPasteUrl;
-          if (copyPasteUrlBtn) copyPasteUrlBtn.classList.remove('is-hidden');
           if (retryPasteUploadBtn) retryPasteUploadBtn.classList.add('is-hidden');
           setSendLinksState(true, cachedPasteUrl);
           return;
         }
+        if (pasteUploadInFlight) return;
+        pasteUploadInFlight = true;
 
-        if (pasteLinkStatus) pasteLinkStatus.textContent = 'Uploading logs to paste link…';
-        if (copyPasteUrlBtn) copyPasteUrlBtn.classList.add('is-hidden');
+        if (pasteLinkStatus) pasteLinkStatus.textContent = 'Creating share URL…';
         if (retryPasteUploadBtn) retryPasteUploadBtn.classList.add('is-hidden');
         setSendLinksState(false, '');
 
-        if (!bridgeConnected) {
-          if (pasteLinkStatus) pasteLinkStatus.textContent = 'Script not connected — download .txt & attach manually';
-          if (retryPasteUploadBtn) retryPasteUploadBtn.classList.remove('is-hidden');
-          setSendLinksState(true, '');
-          return;
-        }
-
-        window.dispatchEvent(new CustomEvent('gt:upload-self-heal-logs'));
-        pasteUploadTimeout = setTimeout(() => {
-          if (!cachedPasteUrl || cachedPasteSig !== curSig) {
-            if (pasteLinkStatus) pasteLinkStatus.textContent = 'Upload timed out — retry or attach .txt file';
-            if (retryPasteUploadBtn) retryPasteUploadBtn.classList.remove('is-hidden');
-            setSendLinksState(true, '');
-          }
-        }, 12000);
-      }
-
-      window.addEventListener('gt:self-heal-logs-uploaded', (e) => {
-        clearTimeout(pasteUploadTimeout);
-        const d = e.detail || {};
-        if (d.ok && d.url) {
-          cachedPasteUrl = String(d.url);
-          cachedPasteSig = getLogTextSignature(cachedSelfHealLogText, cachedSelfHealLogCount);
+        try {
+          const url = await uploadLogsDirectlyFromSite(cachedSelfHealLogText);
+          cachedPasteUrl = url;
+          cachedPasteSig = curSig;
           if (pasteLinkStatus) pasteLinkStatus.textContent = cachedPasteUrl;
-          if (copyPasteUrlBtn) copyPasteUrlBtn.classList.remove('is-hidden');
           if (retryPasteUploadBtn) retryPasteUploadBtn.classList.add('is-hidden');
           setSendLinksState(true, cachedPasteUrl);
-        } else {
-          if (pasteLinkStatus) pasteLinkStatus.textContent = `Upload failed (${d.error || 'error'}) — retry or attach .txt`;
-          if (copyPasteUrlBtn) copyPasteUrlBtn.classList.add('is-hidden');
+        } catch (err) {
+          if (pasteLinkStatus) pasteLinkStatus.textContent = 'Could not create share URL — hit Retry or download .txt';
           if (retryPasteUploadBtn) retryPasteUploadBtn.classList.remove('is-hidden');
           setSendLinksState(true, '');
+        } finally {
+          pasteUploadInFlight = false;
         }
-      });
+      }
 
       function renderSelfHealLogsUI(count, logText) {
         cachedSelfHealLogCount = Math.max(0, Number(count) || 0);
@@ -2619,7 +2644,7 @@
         }
         clearLogsBtn.classList.toggle('is-hidden', !hasLogs);
         selfHealLogNote.textContent = hasLogs
-          ? `${cachedSelfHealLogCount} AI fallback ${cachedSelfHealLogCount === 1 ? 'event' : 'events'} stored locally. Click Send Logs to auto-upload a link & open Gmail.`
+          ? `${cachedSelfHealLogCount} saved. Download as .txt or send a share URL.`
           : 'Saved privately in your browser when AI fallback helps a stuck page. Download them here anytime.';
       }
 
@@ -2689,7 +2714,7 @@
       if (copyPasteUrlBtn) {
         copyPasteUrlBtn.addEventListener('click', () => {
           if (!cachedPasteUrl) return;
-          copyTextWithFeedback(cachedPasteUrl, copyPasteUrlBtn, 'Copy Link');
+          copyTextWithFeedback(cachedPasteUrl, copyPasteUrlBtn, 'Copy Share URL');
         });
       }
 
