@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.76
+// @version      1.1.77
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -81,7 +81,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.76';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.77';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -111,7 +111,7 @@
     const GM_KEY_GAIN_WALL_RESUME = '__gt_gain_wall_resume_v1';
     const GM_KEY_REDIRECT_TRAIL = '__gt_redirect_trail_v1';
     const GM_KEY_REROUTE_STREAK = '__gt_reroute_streak_v1';
-    const MAX_CONSECUTIVE_REROUTES = 3;
+    const MAX_CONSECUTIVE_REROUTES = 5;
     const AF_STATE_TTL_MS = 25 * 60 * 1000;
     const AF_HANDOFF_TTL_MS = 120 * 1000;
     const ACTIVE_LOCK_TTL_MS = 12 * 1000;
@@ -1363,6 +1363,14 @@
                 return 'redirect';
             }
             return 'resume';
+        }
+
+        // True Auto safeguard: if we land on a screenout-reroute page (e.g. r.prmin.net) and True Auto is ON,
+        // auto-boot even if an intermediate redirect hop consumed or dropped the cross-origin handoff token.
+        if (trueAuto && !isOfferWallPage() && findScreenoutRerouteContinueLink()) {
+            clearAutoFarmHandoff();
+            writeOriginAfEntry({ active: true, sig: '', count: 0, surveyKey: currentKey });
+            return 'redirect';
         }
         return false;
     }
@@ -9470,5 +9478,13 @@ JSON only: {"questionFormat":"...","confidence":"...","steps":[...],"reason":"br
     if (bootFarmMode && subFrameActivated && !autoFarmActive && !autoFarmLoopRunning) {
         initHUD();
         startAutoFarm(bootFarmMode);
+    } else if (!isSubFrame && isTrueAutoEnabled() && !isOfferWallPage() && !isHardBlockedNonSurveySite()) {
+        setTimeout(() => {
+            if (autoFarmActive || autoFarmLoopRunning || document.hidden) return;
+            if (findScreenoutRerouteContinueLink()) {
+                initHUD();
+                startAutoFarm('redirect');
+            }
+        }, 850);
     }
 })();
