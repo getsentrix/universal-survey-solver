@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.61
+// @version      1.1.62
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -47,7 +47,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.61';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.62';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -4035,6 +4035,13 @@
             const errProbe = b.choices[0]?.input || b.element;
             return !(getFieldValidationErrorText(errProbe) && (validationRetryCounts.get(b.element) || 0) < 1);
         }
+        if (b.type === 'location_select') {
+            const liveSelects = Array.from(b.container.querySelectorAll('select'))
+                .filter(s => isSelectOrProxyVisible(s) && !s.disabled && getValidSelectChoices(s).length > 0);
+            return liveSelects.length > 0 && liveSelects.every(s =>
+                s.selectedIndex > 0 && s.value !== '' && !/^(select|choose|--)/i.test(s.options[s.selectedIndex]?.text || '')
+            );
+        }
         if (b.type === 'select') {
             return b.element.selectedIndex > 0 && b.element.value !== '' && !/^(select|choose|--)/i.test(b.element.options[b.element.selectedIndex]?.text);
         }
@@ -4960,7 +4967,7 @@
         const standaloneCheckboxes = checkboxes.filter(cb =>
             !handledInputs.has(cb) &&
             !cb.disabled &&
-            !cb.closest('header, nav, footer, [role="banner"], [role="navigation"], [role="contentinfo"], ps-captcha, .bot-screener') &&
+            !cb.closest('header, nav, footer, [role="banner"], [role="navigation"], [role="contentinfo"], ps-captcha, .bot-screener, .LocationSelect') &&
             !isInsideMediaPlayerChrome(cb)
         );
         if (standaloneCheckboxes.length > 0) {
@@ -5331,8 +5338,34 @@
             }
         }
 
+        // F0. Kantar / Ignite Cascading LocationSelect Widgets (.LocationSelect)
+        const locationSelectWidgets = queryAllInRoots(roots, '.LocationSelect')
+            .filter(w => isElementVisible(w) && !isHudElement(w));
+        for (const w of locationSelectWidgets) {
+            const locSelects = Array.from(w.querySelectorAll('select'))
+                .filter(s => !s.disabled && !handledInputs.has(s) && !isHudElement(s));
+            if (locSelects.length < 2) continue;
+            w.querySelectorAll('select, input').forEach(el => handledInputs.add(el));
+            const visibleSelects = locSelects.filter(s => isSelectOrProxyVisible(s) && getValidSelectChoices(s).length > 0);
+            const isAnswered = visibleSelects.length > 0 && visibleSelects.every(s =>
+                s.selectedIndex > 0 && s.value !== '' && !/^(select|choose|--)/i.test(s.options[s.selectedIndex]?.text || '')
+            );
+            const qWrap = w.closest('.form-group.question, .question, fieldset') || w.parentElement;
+            const prompt = cleanOptionText(qWrap?.querySelector('.question-label, .question-text')?.innerText) ||
+                extractPromptAboveGroup(w, allVisibleInputs) ||
+                'Where do you live?';
+            blocks.push({
+                type: 'location_select',
+                container: w,
+                selects: locSelects,
+                isAnswered,
+                prompt,
+                element: visibleSelects[0] || locSelects[0]
+            });
+        }
+
         // F. Native Dropdowns (<select>, including bootstrap-select selectpicker proxies)
-        const selects = queryAllInRoots(roots, 'select').filter(s => isSelectOrProxyVisible(s) && !s.disabled && !isHudElement(s) && !isInsideMediaPlayerChrome(s) && !isUtilityOrLanguageSelect(s));
+        const selects = queryAllInRoots(roots, 'select').filter(s => !handledInputs.has(s) && isSelectOrProxyVisible(s) && !s.disabled && !isHudElement(s) && !isInsideMediaPlayerChrome(s) && !isUtilityOrLanguageSelect(s));
         for (const s of selects) {
             const isAnswered = s.selectedIndex > 0 && s.value !== '' && !/^(select|choose|--)/i.test(s.options[s.selectedIndex]?.text);
             const prompt = extractPromptForSelect(s, allVisibleInputs);
@@ -5826,6 +5859,8 @@ RULES:
                 return;
             }
             await executeMultipleChoice(fullPrompt, block.choices, block.prompt, block.element);
+        } else if (block.type === 'location_select') {
+            await solveLocationSelect(block, fullPrompt);
         } else if (block.type === 'select') {
             await executeSelectDropdown(block.element, fullPrompt);
         } else if (block.type === 'custom_dropdown') {
@@ -5835,6 +5870,256 @@ RULES:
         } else if (block.type === 'text') {
             await executeTextTyping(block.element, fullPrompt);
         }
+    }
+
+    const US_STATE_ABBR_TO_NAME = {
+        AL: 'Alabama', AK: 'Alaska', AZ: 'Arizona', AR: 'Arkansas', CA: 'California',
+        CO: 'Colorado', CT: 'Connecticut', DE: 'Delaware', DC: 'District of Columbia', FL: 'Florida',
+        GA: 'Georgia', HI: 'Hawaii', ID: 'Idaho', IL: 'Illinois', IN: 'Indiana',
+        IA: 'Iowa', KS: 'Kansas', KY: 'Kentucky', LA: 'Louisiana', ME: 'Maine',
+        MD: 'Maryland', MA: 'Massachusetts', MI: 'Michigan', MN: 'Minnesota', MS: 'Mississippi',
+        MO: 'Missouri', MT: 'Montana', NE: 'Nebraska', NV: 'Nevada', NH: 'New Hampshire',
+        NJ: 'New Jersey', NM: 'New Mexico', NY: 'New York', NC: 'North Carolina', ND: 'North Dakota',
+        OH: 'Ohio', OK: 'Oklahoma', OR: 'Oregon', PA: 'Pennsylvania', RI: 'Rhode Island',
+        SC: 'South Carolina', SD: 'South Dakota', TN: 'Tennessee', TX: 'Texas', UT: 'Utah',
+        VT: 'Vermont', VA: 'Virginia', WA: 'Washington', WV: 'West Virginia', WI: 'Wisconsin', WY: 'Wyoming'
+    };
+
+    function normGeoToken(str) {
+        return String(str || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    }
+
+    function parseProfileLocationHints() {
+        const p = getSavedPersonaProfile();
+        const out = { country: '', state: '', stateAbbr: '', county: '', city: '', zip: '' };
+        const rawZip = String(p.zip || '').trim();
+        const zipM = rawZip.match(/\b(\d{5})\b/);
+        if (zipM) {
+            out.zip = zipM[1];
+            out.country = 'United States';
+        }
+        const rawLoc = String(p.location || '').trim();
+        if (rawLoc) {
+            const parts = rawLoc.split(',').map(s => s.trim()).filter(Boolean);
+            if (parts.length >= 2) {
+                out.city = parts[0];
+                const stToken = parts[1].replace(/\d+/g, '').trim();
+                const upper = stToken.toUpperCase();
+                if (US_STATE_ABBR_TO_NAME[upper]) {
+                    out.stateAbbr = upper;
+                    out.state = US_STATE_ABBR_TO_NAME[upper];
+                    out.country = 'United States';
+                } else {
+                    const matchedEntry = Object.entries(US_STATE_ABBR_TO_NAME)
+                        .find(([, name]) => normGeoToken(name) === normGeoToken(stToken));
+                    if (matchedEntry) {
+                        out.stateAbbr = matchedEntry[0];
+                        out.state = matchedEntry[1];
+                        out.country = 'United States';
+                    } else {
+                        out.state = stToken;
+                    }
+                }
+            } else if (parts.length === 1) {
+                const upper = parts[0].toUpperCase();
+                if (US_STATE_ABBR_TO_NAME[upper]) {
+                    out.stateAbbr = upper;
+                    out.state = US_STATE_ABBR_TO_NAME[upper];
+                    out.country = 'United States';
+                } else {
+                    out.city = parts[0];
+                }
+            }
+        }
+        return out;
+    }
+
+    function matchChoiceByTargetValue(choices, rawTarget, selectEl = null) {
+        if (!choices || choices.length === 0 || !rawTarget) return null;
+        const target = String(rawTarget).trim();
+        if (!target) return null;
+        const targetLower = target.toLowerCase();
+        const targetNorm = normGeoToken(target);
+
+        const candidates = [targetLower];
+        const upper = target.toUpperCase();
+        if (US_STATE_ABBR_TO_NAME[upper]) candidates.push(US_STATE_ABBR_TO_NAME[upper].toLowerCase());
+        const abbrEntry = Object.entries(US_STATE_ABBR_TO_NAME).find(([, n]) => normGeoToken(n) === targetNorm);
+        if (abbrEntry) candidates.push(abbrEntry[0].toLowerCase());
+        if (/^(us|usa|united states|united states of america)$/i.test(target)) {
+            candidates.push('united states', 'usa', 'us');
+        }
+        const candNorms = Array.from(new Set(candidates.map(normGeoToken).filter(Boolean)));
+
+        // 1. Exact text / value / data-country2 match
+        for (const c of choices) {
+            const optEl = selectEl?.options?.[c.index];
+            const c2 = (optEl?.getAttribute('data-country2') || '').toLowerCase();
+            if (candidates.includes(c.text.toLowerCase()) || candidates.includes(String(c.value || '').toLowerCase()) || (c2 && candidates.includes(c2))) {
+                return c;
+            }
+        }
+        // 2. Normalized alphanumeric match (handles "DuPage" <-> "Du Page", "St. Clair" <-> "St Clair", "McHenry" <-> "Mchenry")
+        for (const c of choices) {
+            const tn = normGeoToken(c.text);
+            const vn = normGeoToken(c.value);
+            if (candNorms.includes(tn) || candNorms.includes(vn)) {
+                return c;
+            }
+        }
+        // 3. Prefix / contains match (e.g. "Cook County" <-> "Cook")
+        const strippedCounty = targetNorm.replace(/county$/, '');
+        for (const c of choices) {
+            const tn = normGeoToken(c.text).replace(/county$/, '');
+            if (tn && strippedCounty && (tn === strippedCounty || (strippedCounty.length >= 4 && (tn.startsWith(strippedCounty) || strippedCounty.startsWith(tn))))) {
+                return c;
+            }
+        }
+        return null;
+    }
+
+    function detectLocationSelectRole(sel) {
+        const sig = `${sel.className || ''} ${sel.id || ''} ${sel.name || ''} ${sel.closest('label, p')?.querySelector('span')?.textContent || ''} ${sel.options?.[0]?.text || ''}`;
+        if (/country/i.test(sig)) return 'country';
+        if (/state|province|region/i.test(sig)) return 'state';
+        if (/county/i.test(sig)) return 'county';
+        if (/city|town/i.test(sig)) return 'city';
+        if (/zip|postal/i.test(sig)) return 'zip';
+        return 'other';
+    }
+
+    async function waitForLocationSelectReady(sel, maxWaitMs = 1800) {
+        const start = Date.now();
+        while (!abortRequested && (Date.now() - start) < maxWaitMs) {
+            const loader = sel.parentElement?.querySelector('.geoloader, [class*="loader" i], [class*="spinner" i]');
+            const loaderVisible = Boolean(loader && isElementVisible(loader));
+            const validCount = getValidSelectChoices(sel).length;
+            if (!loaderVisible && validCount > 0) return true;
+            await abortableSleep(110);
+        }
+        return getValidSelectChoices(sel).length > 0;
+    }
+
+    async function solveLocationSelect(block, fullPrompt) {
+        try {
+            updateHUD('Filling location...', 'working');
+            const hints = parseProfileLocationHints();
+            const rolesPresent = new Set(
+                Array.from(block.container.querySelectorAll('select')).map(detectLocationSelectRole)
+            );
+            const needsAiLookup = !hints.country || !hints.state || !hints.city || !hints.zip || (rolesPresent.has('county') && !hints.county);
+
+            if (needsAiLookup) {
+                const knownLine = Object.entries(hints).filter(([, v]) => v).map(([k, v]) => `${k}=${v}`).join(', ');
+                const userContent = `Question: ${fullPrompt}
+Known profile location: ${knownLine || 'none'}
+Return one consistent US location with country, state, county (without the word County), city, and 5-digit zip.`;
+                const systemInstruction = `${buildConsistencySystemPrefix()}Output strictly JSON with NO extra keys: {"country":"United States","state":"Illinois","county":"Cook","city":"Chicago","zip":"60611"}. Match the persona location/ZIP exactly if provided.`;
+                try {
+                    const res = await callGeminiJSON(userContent, systemInstruction, 80);
+                    if (abortRequested) return;
+                    if (res && typeof res === 'object') {
+                        if (!hints.country && res.country) hints.country = String(res.country).trim();
+                        if (!hints.state && res.state) hints.state = String(res.state).trim();
+                        if (!hints.county && res.county) hints.county = String(res.county).replace(/\s+county$/i, '').trim();
+                        if (!hints.city && res.city) hints.city = String(res.city).trim();
+                        if (!hints.zip && res.zip) hints.zip = String(res.zip).trim();
+                    }
+                } catch (err) {
+                    if (abortRequested) return;
+                    console.warn('[Gemini Typer] LocationSelect lookup fallback:', err.message);
+                }
+            }
+
+            if (!hints.country) hints.country = 'United States';
+            const roleOrder = ['country', 'state', 'county', 'city', 'zip', 'other'];
+            const orderedSelects = Array.from(block.container.querySelectorAll('select'))
+                .filter(s => !s.disabled)
+                .sort((a, b) => roleOrder.indexOf(detectLocationSelectRole(a)) - roleOrder.indexOf(detectLocationSelectRole(b)));
+
+            const chosenSummary = [];
+            for (const sel of orderedSelects) {
+                if (abortRequested) return;
+                if (!isSelectOrProxyVisible(sel)) continue;
+                await waitForLocationSelectReady(sel, 1800);
+                if (abortRequested) return;
+
+                const choices = getValidSelectChoices(sel);
+                if (choices.length === 0) continue;
+                const role = detectLocationSelectRole(sel);
+                const alreadySelected = sel.selectedIndex > 0 && sel.value !== '' && !/^(select|choose|--)/i.test(sel.options[sel.selectedIndex]?.text || '');
+                const desired = hints[role] || '';
+                const matched = desired ? matchChoiceByTargetValue(choices, desired, sel) : null;
+
+                if (alreadySelected) {
+                    const curText = (sel.options[sel.selectedIndex]?.text || '').trim();
+                    if (!matched || matched.index === sel.selectedIndex) {
+                        chosenSummary.push(curText);
+                        continue;
+                    }
+                }
+
+                const pick = matched || choices[0];
+                await applySelectChoice(sel, pick);
+                chosenSummary.push(pick.text);
+                await abortableSleep(randomBetween(120, 210));
+            }
+
+            if (!abortRequested && chosenSummary.length > 0) {
+                recordSessionAnswer(block.prompt || fullPrompt, chosenSummary.join(', '));
+                updateHUD(`Location: ${chosenSummary.slice(-2).join(', ').slice(0, 26)}`, 'active', 2400);
+            }
+        } catch (err) {
+            if (abortRequested) return;
+            lastSolveHadError = true;
+            updateHUD(`Error: ${err.message}`, 'error', 4500);
+            console.error('[Gemini Typer]', err);
+        }
+    }
+
+    function tryQuickMatchSelectFromProfile(selectEl, promptText, choices) {
+        if (!choices || choices.length === 0) return null;
+        const p = getSavedPersonaProfile();
+        const hints = parseProfileLocationHints();
+        const sig = `${promptText || ''} ${selectEl?.id || ''} ${selectEl?.name || ''} ${selectEl?.className || ''} ${selectEl?.options?.[0]?.text || ''}`.toLowerCase();
+
+        if (/\b(country|nation)\b/i.test(sig) && hints.country) {
+            return matchChoiceByTargetValue(choices, hints.country, selectEl);
+        }
+        if (/\b(state|province)\b/i.test(sig) && hints.state) {
+            return matchChoiceByTargetValue(choices, hints.state, selectEl);
+        }
+        if (/\b(city|town)\b/i.test(sig) && hints.city) {
+            return matchChoiceByTargetValue(choices, hints.city, selectEl);
+        }
+        if (/\b(zip|postal)\b/i.test(sig) && hints.zip) {
+            return matchChoiceByTargetValue(choices, hints.zip, selectEl);
+        }
+        const dob = parseDobParts(p.dob);
+        if (dob) {
+            if (/\b(birth\s*year|year\s*of\s*birth|year\s*born|^year$)\b/i.test(sig)) {
+                return matchChoiceByTargetValue(choices, String(dob.year), selectEl);
+            }
+            if (/\b(birth\s*month|month\s*of\s*birth|month\s*born|^month$)\b/i.test(sig)) {
+                return matchChoiceByTargetValue(choices, MONTH_NAMES_FULL[dob.month - 1], selectEl) ||
+                    matchChoiceByTargetValue(choices, String(dob.month), selectEl);
+            }
+            if (/\b(birth\s*day|day\s*of\s*birth|day\s*born|^day$)\b/i.test(sig)) {
+                return matchChoiceByTargetValue(choices, String(dob.day), selectEl);
+            }
+        }
+        return null;
+    }
+
+    async function queryGeminiForLargeSelect(selectEl, promptText, choices) {
+        const sample = choices.slice(0, 6).map(c => c.text).join(', ');
+        const userContent = `Question: ${promptText}
+Dropdown has ${choices.length} options (examples: ${sample}).
+Return the exact best option text for your persona.`;
+        const systemInstruction = `${buildConsistencySystemPrefix()}Output strictly JSON: {"value": "<exact option text>"}. No explanations.`;
+        const res = await callGeminiJSON(userContent, systemInstruction, 45);
+        const val = res && typeof res.value === 'string' ? res.value.trim() : '';
+        return (val ? matchChoiceByTargetValue(choices, val, selectEl) : null) || choices[0];
     }
 
     function getValidSelectChoices(selectEl) {
@@ -5960,6 +6245,29 @@ RULES:
                     recordSessionAnswer(promptText, choices[trapIdx].text);
                     await abortableSleep(pickRangeDelay(SPD.betweenClicks));
                     solved++;
+                    continue;
+                }
+                const quickMatch = tryQuickMatchSelectFromProfile(b.element, promptText, choices);
+                if (quickMatch) {
+                    await applySelectChoice(b.element, quickMatch);
+                    recordSessionAnswer(promptText, quickMatch.text);
+                    await abortableSleep(pickRangeDelay(SPD.betweenClicks));
+                    solved++;
+                    continue;
+                }
+                if (choices.length > 80) {
+                    try {
+                        const largeMatch = await queryGeminiForLargeSelect(b.element, promptText, choices);
+                        if (abortRequested) return solved;
+                        await applySelectChoice(b.element, largeMatch);
+                        recordSessionAnswer(promptText, largeMatch.text);
+                        await abortableSleep(pickRangeDelay(SPD.betweenClicks));
+                        solved++;
+                    } catch (err) {
+                        if (abortRequested) return solved;
+                        lastSolveHadError = true;
+                        updateHUD(`Error: ${err.message}`, 'error', 4500);
+                    }
                     continue;
                 }
                 llmItems.push({ block: b, prompt: promptText, choices, isMulti: false });
@@ -7666,13 +7974,24 @@ RULES:
         if (choices.length === 0) return;
 
         try {
+            const quickMatch = tryQuickMatchSelectFromProfile(selectEl, promptText, choices);
+            if (quickMatch) {
+                await applySelectChoice(selectEl, quickMatch);
+                recordSessionAnswer(promptText, quickMatch.text);
+                updateHUD(`Selected: ${quickMatch.text.slice(0, 26)}`, 'active', 2400);
+                return;
+            }
             updateHUD('Selecting dropdown...', 'working');
-            const selectedIndices = await queryGeminiForChoice(promptText, choices);
-            if (abortRequested) return;
-
-            if (!selectedIndices || selectedIndices.length === 0) return;
-
-            const chosen = choices[selectedIndices[0]] || choices[0];
+            let chosen = null;
+            if (choices.length > 80) {
+                chosen = await queryGeminiForLargeSelect(selectEl, promptText, choices);
+                if (abortRequested) return;
+            } else {
+                const selectedIndices = await queryGeminiForChoice(promptText, choices);
+                if (abortRequested) return;
+                if (!selectedIndices || selectedIndices.length === 0) return;
+                chosen = choices[selectedIndices[0]] || choices[0];
+            }
             await applySelectChoice(selectEl, chosen);
             recordSessionAnswer(promptText, chosen.text);
             updateHUD(`Selected: ${chosen.text.slice(0, 26)}`, 'active', 3000);
