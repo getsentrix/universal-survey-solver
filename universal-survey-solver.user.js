@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.60
+// @version      1.1.61
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -17,6 +17,7 @@
 // @grant        window.close
 // @grant        GM_registerMenuCommand
 // @grant        GM_download
+// @grant        GM_notification
 // @grant        unsafeWindow
 // @connect      generativelanguage.googleapis.com
 // @connect      update.greasyfork.org
@@ -46,7 +47,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.60';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.61';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -825,6 +826,7 @@
     }
 
     function pauseAsOtherTab(msg = 'Paused: other tab active') {
+        stopCaptchaAlert();
         abortRequested = true;
         autoFarmActive = false;
         isProcessing = false;
@@ -1260,6 +1262,7 @@
     }
 
     window.addEventListener('pagehide', () => {
+        stopCaptchaAlert();
         clearGainWallAliveIfOwner();
         if (autoFarmActive && !abortRequested) {
             const onWall = isOfferWallPage();
@@ -1368,6 +1371,7 @@
     }
 
     function triggerAbort(customMessage = 'Stopped', msgType = 'error') {
+        stopCaptchaAlert();
         abortRequested = true;
         autoFarmActive = false;
         writeAutoFarmFlag(false);
@@ -1414,6 +1418,7 @@
     }
 
     function executeLocalHardStop(customMessage = 'Stopped: API limit') {
+        stopCaptchaAlert();
         abortRequested = true;
         autoFarmActive = false;
         isProcessing = false;
@@ -1555,12 +1560,121 @@
         }
     }
 
-    function parkCaptchaTabAndReturnToWall() {
-        if (!isTrueAutoEnabled() || isPauseOnCaptchaEnabled()) {
-            triggerAbort('Paused: CAPTCHA', 'error');
-            return false;
+    let captchaTitleTimer = null;
+    let captchaOriginalTitle = '';
+
+    function startCaptchaAlert() {
+        try {
+            if (!captchaTitleTimer) {
+                captchaOriginalTitle = document.title || 'Survey';
+                let flashOn = true;
+                document.title = `⚠️ [CAPTCHA] ${captchaOriginalTitle}`;
+                captchaTitleTimer = setInterval(() => {
+                    flashOn = !flashOn;
+                    document.title = flashOn ? `⚠️ [CAPTCHA] ${captchaOriginalTitle}` : captchaOriginalTitle;
+                }, 1000);
+            }
+        } catch (e) {}
+
+        try {
+            if (typeof GM_notification === 'function') {
+                GM_notification({
+                    title: 'CAPTCHA Detected — Survey Solver',
+                    text: 'Solve the CAPTCHA to automatically resume Auto-Farm.',
+                    timeout: 8000,
+                    onclick: () => { try { window.focus(); } catch (e) {} }
+                });
+                return;
+            }
+        } catch (e) {}
+
+        try {
+            if (typeof Notification === 'function' && Notification.permission === 'granted') {
+                const n = new Notification('CAPTCHA Detected — Survey Solver', {
+                    body: 'Solve the CAPTCHA to automatically resume Auto-Farm.'
+                });
+                n.onclick = () => { try { window.focus(); } catch (e) {} };
+                setTimeout(() => { try { n.close(); } catch (e) {} }, 8000);
+            }
+        } catch (e) {}
+    }
+
+    function stopCaptchaAlert() {
+        if (captchaTitleTimer) {
+            clearInterval(captchaTitleTimer);
+            captchaTitleTimer = null;
+            if (captchaOriginalTitle) {
+                try { document.title = captchaOriginalTitle; } catch (e) {}
+            }
+            captchaOriginalTitle = '';
         }
-        return returnToWallForTrueAuto('CAPTCHA', 'error');
+    }
+
+    async function handleCaptchaEncounter() {
+        // If True Auto is ON and "Pause on CAPTCHA" is OFF -> close tab & return to gain.gg/surveys
+        if (isTrueAutoEnabled() && !isPauseOnCaptchaEnabled()) {
+            stopCaptchaAlert();
+            returnToWallForTrueAuto('CAPTCHA', 'error');
+            return 'closed';
+        }
+
+        // Otherwise: pause cleanly at the CAPTCHA, alert via title flash + notification,
+        // and automatically resume Auto-Farm as soon as the user solves it.
+        startCaptchaAlert();
+        writeAutoFarmFlag(true);
+        stampAutoFarmHandoff();
+        updateHUD('Paused: solve CAPTCHA', 'error');
+
+        const startUrl = location.href;
+        let clearStreak = 0;
+
+        while (autoFarmActive && !abortRequested) {
+            if (hasGlobalKillSince(autoFarmStartedAt)) {
+                stopCaptchaAlert();
+                executeLocalHardStop('Stopped: API limit');
+                return 'aborted';
+            }
+            // If user toggled "Pause on CAPTCHA" OFF while True Auto is ON, honor it immediately
+            if (isTrueAutoEnabled() && !isPauseOnCaptchaEnabled()) {
+                stopCaptchaAlert();
+                returnToWallForTrueAuto('CAPTCHA', 'error');
+                return 'closed';
+            }
+            heartbeatActiveTabLock('survey');
+            stampAutoFarmHandoff();
+
+            await abortableSleep(700);
+            if (abortRequested || !autoFarmActive) {
+                stopCaptchaAlert();
+                return 'aborted';
+            }
+
+            if (location.href !== startUrl) {
+                stopCaptchaAlert();
+                updateHUD('CAPTCHA solved: resuming...', 'farming');
+                await abortableSleep(700);
+                return 'resumed';
+            }
+
+            const liveRoots = collectDocumentRoots();
+            const liveBlocks = findAllQuestionBlocksOnPage(liveRoots);
+            const stillBlocked = detectBlockingCaptcha(liveRoots, liveBlocks.length > 0);
+            if (!stillBlocked) {
+                clearStreak++;
+                // Require 2 consecutive clear checks (~1.4s) so checkbox -> image challenge transitions don't false-trigger
+                if (clearStreak >= 2) {
+                    stopCaptchaAlert();
+                    updateHUD('CAPTCHA solved: resuming...', 'farming');
+                    await abortableSleep(750);
+                    return 'resumed';
+                }
+            } else {
+                clearStreak = 0;
+            }
+        }
+
+        stopCaptchaAlert();
+        return 'aborted';
     }
 
     function abortableSleep(ms) {
@@ -3027,7 +3141,8 @@
                 // 1. Safety halt only on an active blocking CAPTCHA (ignores passive v3/invisible badges)
                 const preCaptcha = detectBlockingCaptcha(roots, initialBlocks.length > 0);
                 if (preCaptcha === 'overlay' || (preCaptcha === 'widget' && initialBlocks.length === 0)) {
-                    parkCaptchaTabAndReturnToWall();
+                    const outcome = await handleCaptchaEncounter();
+                    if (outcome === 'resumed') continue;
                     return;
                 }
 
@@ -3118,7 +3233,8 @@
                 let postBlocks = findAllQuestionBlocksOnPage(postRoots);
                 const postCaptcha = detectBlockingCaptcha(postRoots, postBlocks.length > 0);
                 if (postCaptcha) {
-                    parkCaptchaTabAndReturnToWall();
+                    const outcome = await handleCaptchaEncounter();
+                    if (outcome === 'resumed') continue;
                     return;
                 }
 
