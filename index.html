@@ -1366,6 +1366,84 @@
       transform: translateX(20px);
     }
 
+    /* Caution Modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background-color: rgba(0, 0, 0, 0.62);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      animation: fade-in 180ms var(--ease) both;
+    }
+
+    .modal-dialog {
+      width: 100%;
+      max-width: 420px;
+      border-radius: 16px;
+      border: 1px solid var(--border-strong);
+      background-color: var(--surface);
+      box-shadow: var(--shadow-hud);
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .modal-head {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .modal-icon {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 38px;
+      height: 38px;
+      border-radius: 11px;
+      border: 1px solid var(--amber-border);
+      background-color: var(--amber-soft);
+      color: var(--amber-text);
+      flex-shrink: 0;
+    }
+
+    .modal-title {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--text);
+    }
+
+    .modal-body {
+      margin: 0;
+      font-size: 14px;
+      line-height: 1.55;
+      color: var(--text-muted);
+    }
+
+    .modal-body strong {
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    .modal-actions {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 6px;
+    }
+
+    .modal-actions .btn {
+      width: 100%;
+    }
+
     /* Footer */
     .footer {
       border-top: 1px solid var(--border);
@@ -1954,6 +2032,25 @@
     </div>
   </footer>
 
+  <!-- True Auto Mode Caution Modal -->
+  <div id="trueAutoModal" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="trueAutoModalTitle" aria-describedby="trueAutoModalDesc">
+    <div class="modal-dialog">
+      <div class="modal-head">
+        <span class="modal-icon" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        </span>
+        <h2 id="trueAutoModalTitle" class="modal-title">Caution: Experimental Mode</h2>
+      </div>
+      <p id="trueAutoModalDesc" class="modal-body">
+        <strong>True Auto Mode is not perfect.</strong> Enabling it is subject to bugs, unexpected redirects, stuck pages, or tab-closing issues depending on the survey provider. Keep an eye on your browser while it runs.
+      </p>
+      <div class="modal-actions">
+        <button type="button" id="trueAutoConfirmBtn" class="btn btn-accent" disabled>Enable True Auto (3s)</button>
+        <button type="button" id="trueAutoCancelBtn" class="btn btn-outline">Cancel</button>
+      </div>
+    </div>
+  </div>
+
   <script>
     (function () {
       const rootEl = document.documentElement;
@@ -1977,6 +2074,9 @@
       const trueAutoToggle = document.getElementById('trueAutoToggle');
       const trueAutoStateBadge = document.getElementById('trueAutoStateBadge');
       const trueAutoNote = document.getElementById('trueAutoNote');
+      const trueAutoModal = document.getElementById('trueAutoModal');
+      const trueAutoConfirmBtn = document.getElementById('trueAutoConfirmBtn');
+      const trueAutoCancelBtn = document.getElementById('trueAutoCancelBtn');
       const selfHealLogBadge = document.getElementById('selfHealLogBadge');
       const selfHealLogNote = document.getElementById('selfHealLogNote');
       const downloadLogsBtn = document.getElementById('downloadLogsBtn');
@@ -2147,12 +2247,88 @@
         renderTrueAutoUI(localStorage.getItem(TRUE_AUTO_LS_KEY) === '1');
       } catch (e) {}
 
-      trueAutoToggle.addEventListener('click', () => {
-        const next = trueAutoToggle.getAttribute('aria-checked') !== 'true';
+      let trueAutoCountdownTimer = null;
+
+      function applyTrueAutoState(enabled) {
+        const next = Boolean(enabled);
         try { localStorage.setItem(TRUE_AUTO_LS_KEY, next ? '1' : '0'); } catch (e) {}
         renderTrueAutoUI(next, bridgeConnected ? 'syncing…' : 'saved locally');
         if (bridgeConnected) {
           window.dispatchEvent(new CustomEvent('gt:set-true-auto', { detail: { enabled: next } }));
+        }
+      }
+
+      function closeTrueAutoModal(restoreFocus) {
+        if (trueAutoCountdownTimer) {
+          clearInterval(trueAutoCountdownTimer);
+          trueAutoCountdownTimer = null;
+        }
+        if (trueAutoModal) {
+          trueAutoModal.classList.add('is-hidden');
+        }
+        if (restoreFocus && trueAutoToggle) {
+          trueAutoToggle.focus();
+        }
+      }
+
+      function openTrueAutoModal() {
+        if (!trueAutoModal || !trueAutoConfirmBtn) {
+          applyTrueAutoState(true);
+          return;
+        }
+        if (trueAutoCountdownTimer) {
+          clearInterval(trueAutoCountdownTimer);
+          trueAutoCountdownTimer = null;
+        }
+        let remaining = 3;
+        trueAutoConfirmBtn.disabled = true;
+        trueAutoConfirmBtn.textContent = `Enable True Auto (${remaining}s)`;
+        trueAutoModal.classList.remove('is-hidden');
+        if (trueAutoCancelBtn) trueAutoCancelBtn.focus();
+
+        trueAutoCountdownTimer = setInterval(() => {
+          remaining -= 1;
+          if (remaining > 0) {
+            trueAutoConfirmBtn.textContent = `Enable True Auto (${remaining}s)`;
+          } else {
+            clearInterval(trueAutoCountdownTimer);
+            trueAutoCountdownTimer = null;
+            trueAutoConfirmBtn.disabled = false;
+            trueAutoConfirmBtn.textContent = 'Enable True Auto';
+          }
+        }, 1000);
+      }
+
+      trueAutoToggle.addEventListener('click', () => {
+        const currentlyOn = trueAutoToggle.getAttribute('aria-checked') === 'true';
+        if (currentlyOn) {
+          applyTrueAutoState(false);
+        } else {
+          openTrueAutoModal();
+        }
+      });
+
+      if (trueAutoConfirmBtn) {
+        trueAutoConfirmBtn.addEventListener('click', () => {
+          if (trueAutoConfirmBtn.disabled) return;
+          closeTrueAutoModal(true);
+          applyTrueAutoState(true);
+        });
+      }
+
+      if (trueAutoCancelBtn) {
+        trueAutoCancelBtn.addEventListener('click', () => closeTrueAutoModal(true));
+      }
+
+      if (trueAutoModal) {
+        trueAutoModal.addEventListener('click', (e) => {
+          if (e.target === trueAutoModal) closeTrueAutoModal(true);
+        });
+      }
+
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && trueAutoModal && !trueAutoModal.classList.contains('is-hidden')) {
+          closeTrueAutoModal(true);
         }
       });
 
