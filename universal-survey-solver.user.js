@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.79
+// @version      1.1.80
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -81,7 +81,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.79';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.80';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -4448,7 +4448,13 @@
             return filled >= b.targetCount;
         }
         if (b.type === 'matrix_grid') {
-            if (!b.rows.every(r => r.choices.some(c => (c.input && c.input.checked) || isChoiceMarkedSelected(c, r.rowHeader || b.prompt)))) return false;
+            const isMatrixRowAnswered = (r) => {
+                if (r.expandTarget && (isMarkedSelectedNode(r.expandTarget) || Boolean(r.expandTarget.querySelector?.('.selected-option')?.textContent?.trim()))) {
+                    return true;
+                }
+                return r.choices.some(c => (c.input && c.input.checked) || isChoiceMarkedSelected(c, r.rowHeader || b.prompt));
+            };
+            if (!b.rows.every(isMatrixRowAnswered)) return false;
             return !(getFieldValidationErrorText(b.element) && (validationRetryCounts.get(b.element) || 0) < 1);
         }
         if (b.type === 'single_checkbox') {
@@ -5260,6 +5266,119 @@
                     });
                 }
             }
+        }
+
+        // C0. Collapsible / Accordion Matrix Grids (e.g. Ugam #ugam_cart_root .row-block-holder + Bootstrap .collapse)
+        const accordionRowHolders = queryAllInRoots(
+            roots,
+            '#ugam_cart_root .row-block-holder, .row-block-holder[dim_row_value], [class*="row-block-holder" i]'
+        ).filter(el => isElementVisible(el) && !isHudElement(el) && !handledCardElements.has(el));
+
+        // Broad fallback: sibling containers each having a [data-toggle="collapse"] / [data-bs-toggle="collapse"] header + .collapse panel of options
+        const accordionGroupMap = new Map();
+        const registerAccordionRow = (holder) => {
+            const headerEl = holder.querySelector('.well-header, [data-toggle="collapse"], [data-bs-toggle="collapse"]');
+            if (!headerEl || !isElementVisible(headerEl)) return;
+            const targetSel = headerEl.getAttribute('data-target') || headerEl.getAttribute('data-bs-target') || '';
+            let panelEl = null;
+            if (targetSel && targetSel.startsWith('#')) {
+                const rNode = holder.getRootNode ? holder.getRootNode() : document;
+                panelEl = (rNode.getElementById ? rNode.getElementById(targetSel.slice(1)) : null) || document.getElementById(targetSel.slice(1));
+            }
+            if (!panelEl) panelEl = holder.querySelector('.collapse, [class*="collapse" i]');
+            if (!panelEl) return;
+
+            const optEls = Array.from(panelEl.querySelectorAll('.well-options, [role="option"], [role="radio"], button.dropdown-item, li, label'))
+                .filter(opt => !opt.querySelector('.well-options') && cleanOptionText(opt.textContent || '').length > 0);
+            if (optEls.length < 2) return;
+
+            const headerClone = headerEl.cloneNode(true);
+            headerClone.querySelectorAll('.selected-option, .imgTick, i, svg').forEach(n => n.remove());
+            const rowHeader = cleanOptionText(headerClone.textContent || '');
+            if (!rowHeader) return;
+
+            const container = holder.closest('#ugam_cart_root, .question, .QuestionOuter, fieldset, form') || holder.parentElement;
+            if (!accordionGroupMap.has(container)) accordionGroupMap.set(container, []);
+            accordionGroupMap.get(container).push({ holder, headerEl, panelEl, optEls, rowHeader });
+        };
+
+        if (accordionRowHolders.length >= 2) {
+            for (const h of accordionRowHolders) registerAccordionRow(h);
+        } else {
+            const collapseToggles = queryAllInRoots(roots, '[data-toggle="collapse"][data-target], [data-bs-toggle="collapse"][data-bs-target]')
+                .filter(t => isElementVisible(t) && !isHudElement(t) && !t.closest('header, nav, footer, [role="banner"], [role="navigation"]'));
+            if (collapseToggles.length >= 2) {
+                for (const t of collapseToggles) {
+                    const holder = t.closest('.row-block-holder, .accordion-item, .panel, .card, .container-bordered, .row') || t.parentElement;
+                    if (holder && !handledCardElements.has(holder)) registerAccordionRow(holder);
+                }
+            }
+        }
+
+        for (const [container, rowDefs] of accordionGroupMap.entries()) {
+            if (rowDefs.length < 2) continue;
+            const columns = rowDefs[0].optEls.map(o => cleanOptionText(o.textContent || ''));
+            const distinctCols = new Set(columns.map(c => c.toLowerCase())).size;
+            if (distinctCols < 2) continue;
+
+            // Claim the accordion elements and any hidden backing radio/checkbox table in the same question
+            const qWrap = container.closest('.question, .QuestionOuter, fieldset, form') || container;
+            qWrap.querySelectorAll('input[type="radio"], input[type="checkbox"]').forEach(inp => handledInputs.add(inp));
+
+            let prompt = '';
+            const qTextEl = qWrap.querySelector('.question-text, .QuestionText, h1, h2');
+            if (qTextEl) {
+                const clone = qTextEl.cloneNode(true);
+                clone.querySelectorAll('#ugam_cart_root, .row-block-holder, .collapse').forEach(n => n.remove());
+                prompt = cleanOptionText(clone.textContent || '');
+            }
+            if (!prompt) {
+                prompt = extractPromptAboveGroup(rowDefs[0].headerEl, allVisibleInputs) || 'Select an option for each row.';
+            }
+
+            const rows = rowDefs.map(({ holder, headerEl, panelEl, optEls, rowHeader }) => {
+                handledCardElements.add(holder);
+                handledCardElements.add(headerEl);
+                handledCardElements.add(panelEl);
+                const selectedBadge = (headerEl.querySelector('.selected-option')?.textContent || '').trim();
+                const choices = optEls.map(opt => {
+                    handledCardElements.add(opt);
+                    const text = cleanOptionText(opt.textContent || '');
+                    const isChecked = opt.classList.contains('well-options-selected') ||
+                        opt.getAttribute('aria-selected') === 'true' ||
+                        opt.getAttribute('aria-checked') === 'true' ||
+                        (selectedBadge && selectedBadge.toLowerCase() === text.toLowerCase());
+                    return {
+                        text,
+                        target: opt,
+                        wrapper: opt,
+                        label: null,
+                        input: null,
+                        isChecked
+                    };
+                });
+                const isAnswered = headerEl.classList.contains('well-options-selected') ||
+                    Boolean(selectedBadge) ||
+                    choices.some(c => c.isChecked);
+                return {
+                    type: 'choices',
+                    choices,
+                    isAnswered,
+                    rowHeader,
+                    expandTarget: headerEl,
+                    panelEl,
+                    element: headerEl
+                };
+            });
+
+            blocks.push({
+                type: 'matrix_grid',
+                rows,
+                columns,
+                isAnswered: rows.every(r => r.isAnswered),
+                prompt,
+                element: rows[0].element
+            });
         }
 
         // C. Radio Groups + Batched Matrix Grid Detection
@@ -6853,15 +6972,44 @@ Return the exact best option text for your persona.`;
 
     async function solveMatrixGrid(block, fullPrompt) {
         try {
-            const pendingRows = block.rows.filter(r => !r.choices.some(c => c.input ? c.input.checked : isChoiceMarkedSelected(c)));
+            const isRowDone = (r) => {
+                if (r.expandTarget && (isMarkedSelectedNode(r.expandTarget) || Boolean(r.expandTarget.querySelector?.('.selected-option')?.textContent?.trim()))) {
+                    return true;
+                }
+                return r.choices.some(c => c.input ? c.input.checked : isChoiceMarkedSelected(c, r.rowHeader || block.prompt));
+            };
+
+            const clickRowChoice = async (row, chosen) => {
+                if (!chosen || abortRequested) return;
+                if (row.expandTarget) {
+                    const needsExpand = !isElementVisible(chosen.target) ||
+                        (row.panelEl && !row.panelEl.classList.contains('in') && !row.panelEl.classList.contains('show'));
+                    if (needsExpand) {
+                        await triggerNativeClick(row.expandTarget, null, null);
+                        const waitStart = Date.now();
+                        while (!abortRequested && (Date.now() - waitStart) < 700) {
+                            await abortableSleep(90);
+                            if (isElementVisible(chosen.target) && (!row.panelEl || !row.panelEl.classList.contains('collapsing'))) {
+                                break;
+                            }
+                        }
+                        if (abortRequested) return;
+                        await abortableSleep(110);
+                    }
+                }
+                await triggerNativeClick(chosen.target, chosen.input, chosen.label);
+                stampCustomChoiceSelected(chosen, row.rowHeader || block.prompt);
+                await abortableSleep(pickRangeDelay(SPD.betweenClicks));
+            };
+
+            const pendingRows = block.rows.filter(r => !isRowDone(r));
             if (pendingRows.length === 0) return;
 
             const llmRows = [];
             for (const row of pendingRows) {
                 const trapIdx = detectTrapDirective(row.rowHeader, row.choices);
                 if (trapIdx !== -1) {
-                    await triggerNativeClick(row.choices[trapIdx].target, row.choices[trapIdx].input, row.choices[trapIdx].label);
-                    await abortableSleep(pickRangeDelay(SPD.betweenClicks));
+                    await clickRowChoice(row, row.choices[trapIdx]);
                 } else {
                     llmRows.push(row);
                 }
@@ -6893,8 +7041,7 @@ Return the exact best option text for your persona.`;
                 }
                 const chosen = row.choices[colIdx];
                 if (chosen) {
-                    await triggerNativeClick(chosen.target, chosen.input, chosen.label);
-                    await abortableSleep(pickRangeDelay(SPD.betweenClicks));
+                    await clickRowChoice(row, chosen);
                 }
             }
             if (!abortRequested) {
