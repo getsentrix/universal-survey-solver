@@ -1366,6 +1366,52 @@
       transform: translateX(20px);
     }
 
+    /* Smooth Expand / Collapse for Conditional Toggle Card */
+    .true-auto-group {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .collapsible-slot {
+      display: grid;
+      grid-template-rows: 0fr;
+      margin-top: 0;
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      transition:
+        grid-template-rows 280ms var(--ease),
+        margin-top 280ms var(--ease),
+        opacity 200ms var(--ease),
+        visibility 0s linear 280ms;
+    }
+
+    .collapsible-slot.is-open {
+      grid-template-rows: 1fr;
+      margin-top: 20px;
+      opacity: 1;
+      visibility: visible;
+      pointer-events: auto;
+      transition:
+        grid-template-rows 300ms var(--ease),
+        margin-top 300ms var(--ease),
+        opacity 240ms var(--ease) 60ms,
+        visibility 0s linear 0s;
+    }
+
+    .collapsible-inner {
+      overflow: hidden;
+    }
+
+    .collapsible-inner > .toggle-card {
+      transform: translateY(-8px) scale(0.985);
+      transition: transform 280ms var(--ease);
+    }
+
+    .collapsible-slot.is-open .collapsible-inner > .toggle-card {
+      transform: translateY(0) scale(1);
+    }
+
     /* Caution Modal */
     .modal-backdrop {
       position: fixed;
@@ -2004,32 +2050,39 @@
       </div>
     </details>
 
-    <!-- True Auto Toggle Card -->
-    <div class="toggle-card">
-      <div class="optional-summary-left">
-        <div class="optional-title-line">
-          <h2 class="optional-title">True Auto Mode</h2>
-          <span id="trueAutoStateBadge" class="soft-badge is-neutral">OFF</span>
+    <!-- True Auto + Conditional Pause on CAPTCHA Group -->
+    <div class="true-auto-group">
+      <!-- True Auto Toggle Card -->
+      <div class="toggle-card">
+        <div class="optional-summary-left">
+          <div class="optional-title-line">
+            <h2 class="optional-title">True Auto Mode</h2>
+            <span id="trueAutoStateBadge" class="soft-badge is-neutral">OFF</span>
+          </div>
+          <span id="trueAutoNote" class="optional-sub">Stops safely when you finish a survey. Turn on to automatically pick the next survey on gain.gg/surveys.</span>
         </div>
-        <span id="trueAutoNote" class="optional-sub">Stops safely when you finish a survey. Turn on to automatically pick the next survey on gain.gg/surveys.</span>
+        <button type="button" id="trueAutoToggle" class="switch-btn" role="switch" aria-checked="false" aria-label="Toggle True Auto mode">
+          <span class="switch-knob"></span>
+        </button>
       </div>
-      <button type="button" id="trueAutoToggle" class="switch-btn" role="switch" aria-checked="false" aria-label="Toggle True Auto mode">
-        <span class="switch-knob"></span>
-      </button>
-    </div>
 
-    <!-- Pause on CAPTCHA Toggle Card -->
-    <div id="step-captcha-pause" class="toggle-card is-hidden">
-      <div class="optional-summary-left">
-        <div class="optional-title-line">
-          <h2 class="optional-title">Pause on CAPTCHA</h2>
-          <span id="pauseCaptchaStateBadge" class="soft-badge">ON</span>
+      <!-- Pause on CAPTCHA Toggle Card (smoothly expands when True Auto is ON) -->
+      <div id="step-captcha-pause" class="collapsible-slot" aria-hidden="true">
+        <div class="collapsible-inner">
+          <div class="toggle-card">
+            <div class="optional-summary-left">
+              <div class="optional-title-line">
+                <h2 class="optional-title">Pause on CAPTCHA</h2>
+                <span id="pauseCaptchaStateBadge" class="soft-badge">ON</span>
+              </div>
+              <span id="pauseCaptchaNote" class="optional-sub">Pauses at CAPTCHAs and auto-resumes once you solve them. Turn off to close CAPTCHA tabs and return to gain.gg/surveys.</span>
+            </div>
+            <button type="button" id="pauseCaptchaToggle" class="switch-btn" role="switch" aria-checked="true" aria-label="Toggle Pause on CAPTCHA" tabindex="-1">
+              <span class="switch-knob"></span>
+            </button>
+          </div>
         </div>
-        <span id="pauseCaptchaNote" class="optional-sub">Pauses at CAPTCHAs and auto-resumes once you solve them. Turn off to close CAPTCHA tabs and return to gain.gg/surveys.</span>
       </div>
-      <button type="button" id="pauseCaptchaToggle" class="switch-btn" role="switch" aria-checked="true" aria-label="Toggle Pause on CAPTCHA">
-        <span class="switch-knob"></span>
-      </button>
     </div>
 
     <!-- AI Fallback Logs Card -->
@@ -2307,7 +2360,11 @@
         trueAutoStateBadge.textContent = on ? 'ON' : 'OFF';
         trueAutoStateBadge.classList.toggle('is-neutral', !on);
         if (pauseCaptchaCard) {
-          pauseCaptchaCard.classList.toggle('is-hidden', !on);
+          pauseCaptchaCard.classList.toggle('is-open', on);
+          pauseCaptchaCard.setAttribute('aria-hidden', String(!on));
+        }
+        if (pauseCaptchaToggle) {
+          pauseCaptchaToggle.tabIndex = on ? 0 : -1;
         }
         if (noteSuffix) {
           trueAutoNote.textContent = on
