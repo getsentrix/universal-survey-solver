@@ -2019,13 +2019,13 @@
     </div>
 
     <!-- Pause on CAPTCHA Toggle Card -->
-    <div id="step-captcha-pause" class="toggle-card">
+    <div id="step-captcha-pause" class="toggle-card is-hidden">
       <div class="optional-summary-left">
         <div class="optional-title-line">
           <h2 class="optional-title">Pause on CAPTCHA</h2>
           <span id="pauseCaptchaStateBadge" class="soft-badge">ON</span>
         </div>
-        <span id="pauseCaptchaNote" class="optional-sub">Pauses the script at CAPTCHAs without closing the tab. Turn off to close CAPTCHA tabs and return to gain.gg/surveys (only applies when True Auto is ON; always pauses when True Auto is OFF).</span>
+        <span id="pauseCaptchaNote" class="optional-sub">Pauses at CAPTCHAs and auto-resumes once you solve them. Turn off to close CAPTCHA tabs and return to gain.gg/surveys.</span>
       </div>
       <button type="button" id="pauseCaptchaToggle" class="switch-btn" role="switch" aria-checked="true" aria-label="Toggle Pause on CAPTCHA">
         <span class="switch-knob"></span>
@@ -2137,6 +2137,7 @@
       const trueAutoModal = document.getElementById('trueAutoModal');
       const trueAutoConfirmBtn = document.getElementById('trueAutoConfirmBtn');
       const trueAutoCancelBtn = document.getElementById('trueAutoCancelBtn');
+      const pauseCaptchaCard = document.getElementById('step-captcha-pause');
       const pauseCaptchaToggle = document.getElementById('pauseCaptchaToggle');
       const pauseCaptchaStateBadge = document.getElementById('pauseCaptchaStateBadge');
       const pauseCaptchaNote = document.getElementById('pauseCaptchaNote');
@@ -2305,9 +2306,12 @@
         trueAutoToggle.setAttribute('aria-checked', String(on));
         trueAutoStateBadge.textContent = on ? 'ON' : 'OFF';
         trueAutoStateBadge.classList.toggle('is-neutral', !on);
+        if (pauseCaptchaCard) {
+          pauseCaptchaCard.classList.toggle('is-hidden', !on);
+        }
         if (noteSuffix) {
           trueAutoNote.textContent = on
-            ? `On (${noteSuffix}) — returning to gain.gg/surveys or PrimeEarn will automatically pick the next survey.`
+            ? `On (${noteSuffix}) — returning to gain.gg/surveys will automatically pick the next survey.`
             : `Off (${noteSuffix}) — stops safely when you finish a survey without launching another one.`;
         }
       }
@@ -2412,8 +2416,8 @@
         }
         if (pauseCaptchaNote && noteSuffix) {
           pauseCaptchaNote.textContent = on
-            ? `On (${noteSuffix}) — pauses at CAPTCHAs without closing the tab (always pauses when True Auto is OFF).`
-            : `Off (${noteSuffix}) — closes CAPTCHA tabs and returns to gain.gg/surveys when True Auto is ON (still pauses when True Auto is OFF).`;
+            ? `On (${noteSuffix}) — pauses at CAPTCHAs without closing the tab and auto-resumes after you solve it.`
+            : `Off (${noteSuffix}) — closes CAPTCHA tabs and returns to gain.gg/surveys.`;
         }
       }
 
