@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.57
+// @version      1.1.58
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -46,7 +46,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.57';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.58';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -70,6 +70,7 @@
     const GM_KEY_SELF_HEAL_LOGS = '__gt_self_heal_logs_v1';
     const GM_KEY_SELF_HEAL_TRY = '__gt_self_heal_try_v1';
     const GM_KEY_GLOBAL_KILL = '__gt_global_kill_v1';
+    const GM_KEY_GAIN_WALL_ALIVE = '__gt_gain_wall_alive_v1';
     const AF_STATE_TTL_MS = 25 * 60 * 1000;
     const AF_HANDOFF_TTL_MS = 120 * 1000;
     const ACTIVE_LOCK_TTL_MS = 12 * 1000;
@@ -629,18 +630,41 @@
         }
     }
 
-    function isPanelReturnOrUtilityUrl(urlStr = location.href) {
+    function isGainSurveyWallUrl(urlStr = location.href) {
         try {
             const u = new URL(urlStr, location.href);
-            const full = `${u.hostname}${u.pathname}`.toLowerCase();
-            if (isOnWelcomePage()) return true;
-            if (/(?:^|\.)(?:gain\.gg|primeearn\.com|primeopinions?\.com|freecash\.com|heypiggy\.com|brandedsurveys\.com|attapoll\.com|cpx-research\.com)$/i.test(u.hostname) &&
-                /^\/(?:$|surveys|offers|earn|cashout|withdraw|rewards|profile|account)/i.test(u.pathname)) {
-                return true;
-            }
-            if (/swagbucks\.com\/surveys/i.test(full)) return true;
-            if (/\/(?:login|signin|sign-in|logout|dashboard|earnings|cashout|withdraw|rewards)(?:\/|$|\?)/i.test(u.pathname)) return true;
+            const host = u.hostname.toLowerCase();
+            const path = u.pathname.toLowerCase();
+            return /(?:^|\.)gain\.gg$/i.test(host) && /^\/(?:surveys(?:\/|$)|$)/i.test(path);
+        } catch (e) {
             return false;
+        }
+    }
+
+    function isPanelReturnOrUtilityUrl(urlStr = location.href) {
+        try {
+            if (isOnWelcomePage()) return true;
+            if (isGainSurveyWallUrl(urlStr)) return true;
+            return false;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    function heartbeatGainWallAlive() {
+        try {
+            if (!isGainSurveyWallUrl()) return;
+            gmSet(GM_KEY_GAIN_WALL_ALIVE, JSON.stringify({ tabId: TAB_ID, ts: Date.now() }));
+        } catch (e) {}
+    }
+
+    function hasLiveGainWallTabElsewhere() {
+        try {
+            const raw = gmGet(GM_KEY_GAIN_WALL_ALIVE, '');
+            if (!raw) return false;
+            const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+            if (!parsed || !parsed.tabId || parsed.tabId === TAB_ID) return false;
+            return (Date.now() - (parsed.ts || 0)) < 6500;
         } catch (e) {
             return false;
         }
@@ -939,23 +963,36 @@
         return false;
     }
 
-    function isOfferWallPage(roots = null) {
+    function isNonGainOfferWallPage(roots = null) {
         try {
+            if (isGainSurveyWallUrl(location.href)) return false;
             const docRoots = roots || [document];
-            if (detectAyetScreenoutPage(docRoots)) return false;
-            const isFeedbackModal = queryAllInRoots(docRoots, '[data-test-id="ps-feedback-comment"], [data-testid="ps-feedback-comment"]')
-                .some(el => isElementVisible(el));
-            const hasQualificationFlow = !isFeedbackModal && queryAllInRoots(
+            if (detectAyetScreenoutPage(docRoots)) return true;
+
+            // Never misclassify an active CPX/PrimeEarn pre-survey questionnaire as an offer wall
+            const hasActivePreSurveyForm = queryAllInRoots(
                 docRoots,
-                '[data-test-id="ps-qualification-next-button"], [data-test-id="ps-start-survey-btn"], [data-test-id="ps-question-answers-wrapper"], [data-test-id="ps-skip-question-button"], [data-test-id="ps-common-actions-button"]'
+                'form#submitquestion, form#startSurvey, form.servay-form, [data-test-id="ps-qualification-next-button"], [data-test-id="ps-start-survey-btn"], [data-test-id="ps-question-answers-wrapper"], [data-test-id="ps-skip-question-button"], [data-test-id="ps-common-actions-button"]'
             ).some(el => isElementVisible(el));
-            if (hasQualificationFlow) return false;
-            if (isPanelReturnOrUtilityUrl(location.href)) return true;
+            if (hasActivePreSurveyForm) return false;
+
+            // CPX Research survey list wall (.point-card cards / "Choose a survey" / "#transactionmessage" screenout)
+            const cpxCards = queryAllInRoots(docRoots, '.point-card[id^="survey_card_"]').filter(el => isElementVisible(el));
+            if (cpxCards.length >= 1) return true;
+
+            // PrimeEarn survey list wall
             const primeCards = queryAllInRoots(docRoots, '.list-item.survey-item[data-test-id^="ps-survey-"]').filter(el => isElementVisible(el));
             if (primeCards.length >= 2) return true;
-            // CPX Research survey dashboard: ".point-card" cards with "Choose a survey" headline
-            const cpxCards = queryAllInRoots(docRoots, '.point-card[id^="survey_card_"]').filter(el => isElementVisible(el));
-            if (cpxCards.length >= 2) return true;
+        } catch (e) {}
+        return false;
+    }
+
+    function isOfferWallPage(roots = null) {
+        try {
+            if (!isGainSurveyWallUrl(location.href)) return false;
+            const docRoots = roots || [document];
+            if (detectAyetScreenoutPage(docRoots)) return false;
+            return true;
         } catch (e) {}
         return false;
     }
@@ -1128,11 +1165,7 @@
         const handoff = readAutoFarmHandoff();
         if (handoff && !handoff.trueAutoReturn && handoff.fromOrigin !== location.origin && (!entry || (handoff.ts || 0) >= (entry.ts || 0))) {
             const bootRoots = collectDocumentRoots();
-            const isValidSurveyHandoffTarget = isKnownSurveySite() || isExternalSurveyReferrer(document.referrer) || isLikelySurveyDom(bootRoots);
-            if (!isValidSurveyHandoffTarget) {
-                return false;
-            }
-            if (detectEndOfSurveyPage(bootRoots) && !detectSurveyFailureEndPage(bootRoots)) {
+            if (detectEndOfSurveyPage(bootRoots) && !detectSurveyFailureEndPage(bootRoots) && !isTrueAutoEnabled()) {
                 clearAutoFarmHandoff();
                 return false;
             }
@@ -1376,21 +1409,40 @@
     initGlobalKillListener();
 
     function returnToWallForTrueAuto(reason = 'Survey failed', msgType = 'error', opts = {}) {
-        const shouldReturnToWall = isTrueAutoEnabled() && (opts.force || !isOfferWallPage());
+        const onGainWall = isGainSurveyWallUrl(location.href);
+        const shouldReturnToWall = isTrueAutoEnabled() && !onGainWall;
         triggerAbort(shouldReturnToWall ? `True Auto (${reason}) -> gain.gg` : `Stopped: ${reason}`, msgType);
         if (!shouldReturnToWall) return false;
         try {
-            stampAutoFarmHandoff(false, true, { trueAutoReturn: true, reason: String(reason || 'failed') });
+            const gainWallAlreadyOpen = hasLiveGainWallTabElsewhere();
             const dashboardUrl = 'https://gain.gg/surveys';
-            if (typeof GM_openInTab === 'function') {
-                GM_openInTab(dashboardUrl, { active: true, insert: true, setParent: false });
-            } else {
-                window.open(dashboardUrl, '_blank');
-            }
-            if (opts.closeTab) {
+            const openGainWall = () => {
+                stampAutoFarmHandoff(false, true, { trueAutoReturn: true, reason: String(reason || 'failed') });
+                if (typeof GM_openInTab === 'function') {
+                    GM_openInTab(dashboardUrl, { active: true, insert: true, setParent: false });
+                } else {
+                    window.open(dashboardUrl, '_blank');
+                }
+            };
+
+            if (gainWallAlreadyOpen) {
+                // Tab 1 (gain.gg/surveys) is alive and waiting in standby; close this survey tab to return focus cleanly
+                try { window.close(); } catch (e) {}
                 setTimeout(() => {
                     try { window.close(); } catch (e) {}
-                }, 250);
+                }, 150);
+                // Fallback only if the browser refused to close this tab
+                setTimeout(() => {
+                    if (!window.closed) {
+                        openGainWall();
+                        try { window.close(); } catch (e) {}
+                    }
+                }, 650);
+            } else {
+                openGainWall();
+                setTimeout(() => {
+                    try { window.close(); } catch (e) {}
+                }, 220);
             }
             return true;
         } catch (e) {
@@ -2059,38 +2111,8 @@
             return;
         }
 
-        const tryMountMainHud = () => {
-            if (hudElement) return true;
-            if (isHardBlockedNonSurveySite()) return false;
-            if (isKnownSurveySite() || isLikelySurveyDom()) {
-                initHUD();
-                return true;
-            }
-            return false;
-        };
-
-        if (!isHardBlockedNonSurveySite() && !tryMountMainHud()) {
-            let hudObs = null;
-            let hudCheckTimer = null;
-            try {
-                hudObs = new MutationObserver(() => {
-                    if (hudElement) {
-                        if (hudObs) hudObs.disconnect();
-                        return;
-                    }
-                    clearTimeout(hudCheckTimer);
-                    hudCheckTimer = setTimeout(() => {
-                        if (tryMountMainHud() && hudObs) {
-                            hudObs.disconnect();
-                        }
-                    }, 350);
-                });
-                hudObs.observe(document.documentElement || document.body, { childList: true, subtree: true });
-                setTimeout(() => {
-                    clearTimeout(hudCheckTimer);
-                    if (hudObs) hudObs.disconnect();
-                }, 8000);
-            } catch (e) {}
+        if (!isHardBlockedNonSurveySite()) {
+            initHUD();
         }
 
         window.addEventListener('message', (e) => {
@@ -2106,7 +2128,7 @@
         const tryActivateSubFrame = () => {
             if (subFrameActivated || isHardBlockedNonSurveySite()) return true;
             try {
-                if (isLikelySurveyDom(collectDocumentRoots()) && findAllQuestionBlocksOnPage(collectDocumentRoots()).length > 0) {
+                if (findAllQuestionBlocksOnPage(collectDocumentRoots()).length > 0) {
                     subFrameActivated = true;
                     initHUD();
                     try { window.top.postMessage({ __gtSurveyFrameActive: true }, '*'); } catch (e) {}
@@ -2416,16 +2438,22 @@
         try {
             const roots = cachedRoots || collectDocumentRoots();
             if (detectAyetScreenoutPage(roots)) return true;
-            if (findNextOrSubmitButton(roots)) return false;
             const hasActiveInputs = queryAllInRoots(
                 roots,
                 'input:not([type="hidden"]), select, textarea, [role="radio"], [role="checkbox"], [role="listbox"][aria-expanded], [data-testid^="option-"]'
             ).some(el => isElementVisible(el) && !isHudElement(el));
             if (hasActiveInputs) return false;
-        } catch (e) {}
 
-        const bodyText = (document.body?.innerText || '').slice(0, 3000);
-        return /\b(unfortunately[,\s]+you (?:did not|do not) qualify|(?:wasn'?t|not) a match for (?:this survey|this study|your profile)|study wasn'?t a match|screened out|disqualified|quota full|survey (?:is )?(?:closed|full|no longer available|expired|ended)|already (?:taken|completed) this survey|not eligible for this survey|sorry[,\s]+(?:you (?:do not|did not) qualify|this survey is (?:closed|full|no longer available))|something went wrong|unable to continue this survey)\b/i.test(bodyText);
+            const bodyText = (document.body?.innerText || '').slice(0, 3000);
+            // Explicit screenout-with-reroute pages (e.g. r.prmin.net "Sorry, this survey screened you out" + Continue/Cancel)
+            // and 403 / fatal technical issue pages MUST be treated as failures even if a Continue/Cancel link is present
+            if (/\b(sorry[,\s]+this\s+survey\s+screened\s+you\s+out|screened\s+you\s+out|unfortunately[,\s]+you\s+(?:did\s+not|do\s+not)\s+qualify|there\s+has\s+been\s+an\s+issue\s+with\s+this\s+survey|please\s+close\s+this\s+window\s+and\s+try\s+another\s+survey)\b/i.test(bodyText)) {
+                return true;
+            }
+            if (findNextOrSubmitButton(roots)) return false;
+            return /\b((?:wasn'?t|not)\s+a\s+match\s+for\s+(?:this\s+survey|this\s+study|your\s+profile)|study\s+wasn'?t\s+a\s+match|screened\s+out|disqualified|quota\s+full|survey\s+(?:is\s+)?(?:closed|full|no\s+longer\s+available|expired|ended)|already\s+(?:taken|completed)\s+this\s+survey|not\s+eligible\s+for\s+this\s+survey|sorry[,\s]+(?:you\s+(?:do\s+not|did\s+not)\s+qualify|this\s+survey\s+is\s+(?:closed|full|no\s+longer\s+available))|something\s+went\s+wrong|unable\s+to\s+continue\s+this\s+survey)\b/i.test(bodyText);
+        } catch (e) {}
+        return false;
     }
 
     function getPageSignature(roots, blocks) {
@@ -2742,6 +2770,7 @@
                 const onOfferWallNow = isOfferWallPage();
                 if (isOtherTabLockActive()) {
                     if (onOfferWallNow && isTrueAutoEnabled() && hasActiveSurveyLockElsewhere()) {
+                        heartbeatGainWallAlive();
                         updateHUD('Standby: survey active', 'info');
                         await abortableSleep(1500);
                         continue;
@@ -2751,6 +2780,7 @@
                 }
                 if (document.hidden && isOtherChromeTabForeground()) {
                     if (onOfferWallNow && isTrueAutoEnabled()) {
+                        heartbeatGainWallAlive();
                         updateHUD('Standby: survey tab open', 'info');
                         await abortableSleep(1500);
                         continue;
@@ -2760,6 +2790,7 @@
                     return;
                 }
                 heartbeatActiveTabLock(onOfferWallNow ? 'offerwall' : 'survey');
+                if (onOfferWallNow) heartbeatGainWallAlive();
 
                 const liveSurveyKey = getSurveyIdentityKey();
                 if (liveSurveyKey !== currentLoopSurveyKey) {
@@ -2779,11 +2810,24 @@
                 stampAutoFarmHandoff();
                 const roots = collectDocumentRoots();
 
-                // AyeT Studios screenout / post-screenout wall: never True Auto a survey underneath; close tab & return to gain.gg/surveys
-                if (detectAyetScreenoutPage(roots)) {
+                // Non-gain.gg offer walls (CPX Research wall, AyeT screenout wall, PrimeEarn wall):
+                // NEVER True Auto from them; close this tab and return to gain.gg/surveys!
+                if (isNonGainOfferWallPage(roots)) {
                     clearSessionMemory();
                     writeReloadStuckState('', 0);
-                    returnToWallForTrueAuto('ayet screenout', 'info', { force: true, closeTab: true });
+                    if (isTrueAutoEnabled()) {
+                        returnToWallForTrueAuto('partner wall', 'info', { force: true, closeTab: true });
+                    } else {
+                        triggerAbort('Stopped on partner survey wall', 'info');
+                    }
+                    return;
+                }
+
+                // Immediate screenout / 403 / fatal error check (including r.prmin.net screenout reroute screens)
+                if (detectSurveyFailureEndPage(roots)) {
+                    clearSessionMemory();
+                    writeReloadStuckState('', 0);
+                    returnToWallForTrueAuto('screened out', 'info', { force: true, closeTab: true });
                     return;
                 }
 
@@ -2839,6 +2883,7 @@
 
                         // Wait in standby while the opened survey tab is active/open; only resume if it closes & focus returns
                         while (autoFarmActive && !abortRequested && isOfferWallPage()) {
+                            heartbeatGainWallAlive();
                             if (hasGlobalKillSince(autoFarmStartedAt)) {
                                 executeLocalHardStop('Stopped: API limit');
                                 return;
@@ -3106,9 +3151,11 @@
                     if (detectEndOfSurveyPage(postRoots)) {
                         clearSessionMemory();
                         if (isTrueAutoEnabled() && !isOfferWallPage(postRoots)) {
-                            updateHUD('Finished: checking redirect...', 'active');
-                            await abortableSleep(3500);
+                            updateHUD('Finished: returning to gain.gg...', 'active');
+                            await abortableSleep(2200);
                             if (abortRequested || !autoFarmActive) return;
+                            returnToWallForTrueAuto('survey finished', 'active', { force: true, closeTab: true });
+                            return;
                         }
                         triggerAbort('Auto-Farm finished', 'active');
                         return;
@@ -3171,7 +3218,7 @@
                     }
                     if (detectEndOfSurveyPage(postRoots)) {
                         clearSessionMemory();
-                        triggerAbort('Auto-Farm finished', 'active');
+                        if (isTrueAutoEnabled() && !isOfferWallPage()) { returnToWallForTrueAuto('survey finished', 'active', { force: true, closeTab: true }); } else { triggerAbort('Auto-Farm finished', 'active'); }
                         return;
                     }
 
@@ -3201,7 +3248,7 @@
                             }
                             if (detectEndOfSurveyPage(advRoots)) {
                                 clearSessionMemory();
-                                triggerAbort('Auto-Farm finished', 'active');
+                                if (isTrueAutoEnabled() && !isOfferWallPage()) { returnToWallForTrueAuto('survey finished', 'active', { force: true, closeTab: true }); } else { triggerAbort('Auto-Farm finished', 'active'); }
                                 return;
                             }
                         }
@@ -3214,7 +3261,7 @@
                     if (!nextBtn) {
                         if (detectEndOfSurveyPage(postRoots)) {
                             clearSessionMemory();
-                            triggerAbort('Auto-Farm finished', 'active');
+                            if (isTrueAutoEnabled() && !isOfferWallPage()) { returnToWallForTrueAuto('survey finished', 'active', { force: true, closeTab: true }); } else { triggerAbort('Auto-Farm finished', 'active'); }
                             return;
                         }
                         // Chat-style single-input flows (e.g., Quest Mindshare) submit on Enter when no Next button exists
@@ -3403,14 +3450,14 @@
             '#btn_continue, #NextButton, #cm-NextButton, #movenextbtn, #movesubmitbtn, #sg_NextButton, #sg_SubmitButton, input[name="sGizmoNextButton"], input[name="sGizmoSubmitButton"], .sg-next-button, .sg-submit-button, .cf-navigation-next, .cf-navigation__button, .cm-navigation-next-button, #submitQuestion, #next, .NextButton, [data-test-id="ps-qualification-next-button"] button, [data-test-id="ps-start-survey-btn"] button, [data-test-id="ps-common-actions-button"], [data-testid="confirm-selection"], [data-testid="submit-text"], [data-testid*="confirm" i][tabindex="0"], [data-testid*="next" i][tabindex="0"], [data-testid*="continue" i][tabindex="0"], [data-testid*="submit" i][tabindex="0"], input[type="submit"], button[type="submit"], input[type="button"], input[type="image"], button, a[role="button"], [role="button"], a.btn, a.button, a[class*="button" i], a[id*="submit" i], a[id*="next" i], a[id*="continue" i], a[class*="next" i], a[class*="continue" i]'
         );
 
-        const knownForwardIds = /^(next\d*|continue|submit|submitOk|btn_continue|btnAccept|acceptBtn|NextButton|cm-NextButton|movenextbtn|movesubmitbtn|sg_NextButton|sg_SubmitButton|sGizmoNextButton|sGizmoSubmitButton|submitQuestion|submitButton|submitBtn|submit_btn|btnSubmit|next_button|forwardbutton|btnNext|nextBtn|next-button|continue-button|submit-button|continue_btn|next_btn|ps-qualification-next-button|ps-start-survey-btn|ps-common-actions-button|confirm-selection|submit-text)$/i;
+        const knownForwardIds = /^(next\d*|continue|submit|submitOk|btn_continue|btnAccept|acceptBtn|NextButton|cm-NextButton|movenextbtn|movesubmitbtn|sg_NextButton|sg_SubmitButton|sGizmoNextButton|sGizmoSubmitButton|submitQuestion\d*|submitButton|submitBtn|submit_btn|btnSubmit|next_button|forwardbutton|btnNext|nextBtn|next-button|continue-button|submit-button|continue_btn|next_btn|ps-qualification-next-button|ps-start-survey-btn|ps-common-actions-button|confirm-selection|submit-text)$/i;
         const nextWordRx = /^(next|continue|submit|proceed|forward|participate|take\s*(?:the\s*)?survey|go\s*to\s*(?:the\s*)?survey|launch\s*(?:the\s*)?survey|enter\s*(?:the\s*)?survey|next\s*page|next\s*question|save\s*(?:&|and)\s*continue|start|start\s*(?:the\s*)?survey|begin|get\s*started|let'?s\s*go|accept|agree|agree\s*(?:&|and)\s*continue|accept\s*(?:&|and)\s*continue|i\s*agree|i\s*accept|finish|complete|done|confirm|confirm\s*(?:my\s*)?selections?|send)$/i;
         const forwardArrowOnlyRx = /^(?:[>>»›→➜➔▶▸►➡❯❱⇒⇨⟶⟹]+|->+)$/;
         const backArrowOnlyRx = /^(?:[<<«‹←◀◂◄⬅❮❰⇐⇦↩↶⟵⟸]+|<-+)$/;
         const rejectTextRx = /\b(back|goback|go\s*back|step\s*back|previous|prev|return|prior|earlier|undo|cancel|exit|logout|log\s*out|close|disagree|decline|no\s*thanks|skip\s*survey|skip\s*question|can'?t\s*answer|quit|reset|clear|privacy|terms|cookie|help|support|contact\s*(?:form\s*)?owner|edit\s*(?:this\s*)?form|arrow_back(?:_ios(?:_new)?)?|navigate_before|chevron_left|keyboard_arrow_left|arrow_left|west)\b/i;
         const rejectAttrWordRx = /\b(back|goback|go\s*back|prev|previous|cancel|exit|close|logout|reset|clear|undo|return|skip\s*question|arrow\s*left|chevron\s*left|angle\s*left|caret\s*left|icon\s*left|p\s*btn\s*icon\s*left)\b/i;
         const rejectAttrCompactRx = /(?:^|[\s_-])(?:moveprev(?:btn)?|moveback(?:btn)?|goback|backbtn|prevbtn|previousbtn|btnback|btnprev|GeGHKb|X5DuWc|CHu7sb|FqYDPb)(?:$|[\s_-])/i;
-        const forwardAttrRx = /(?:^|[\s_-])(btn_continue|continue|nextbutton|next[-_]?button|next[-_]?btn|continue[-_]?btn|submit[-_]?btn|submitquestion|submitbutton|start[-_]?survey[-_]?btn|cf[-_]?navigation[-_]?next|cm[-_]?navigation[-_]?next[-_]?button|cm[-_]?nextbutton|movenext|nextpage|chevron[-_]?right|arrow[-_]?right|forward|next\d*)(?:$|[\s_-])/i;
+        const forwardAttrRx = /(?:^|[\s_-])(btn_continue|continue|nextbutton|next[-_]?button|next[-_]?btn|continue[-_]?btn|submit[-_]?btn|submitquestion\d*|submitbutton|start[-_]?survey[-_]?btn|cf[-_]?navigation[-_]?next|cm[-_]?navigation[-_]?next[-_]?button|cm[-_]?nextbutton|movenext|nextpage|chevron[-_]?right|arrow[-_]?right|feather-arrow-right|forward|next\d*)(?:$|[\s_-])/i;
         const splitAttrWords = (s) => String(s || '').replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ');
         const isLeftPointingSvg = (btn) => {
             if (btn.querySelector('.p-btn-icon--left, [class*="arrow-left" i], [class*="chevron-left" i], [class*="angle-left" i], [class*="caret-left" i], [data-icon*="left" i], [data-icon*="back" i]')) return true;
@@ -7822,7 +7869,11 @@ RULES:
     }
 
     function assessDetectionUncertainty(roots, allBlocks) {
-        if (isOnWelcomePage() || isOfferWallPage(roots) || detectAyetScreenoutPage(roots)) return { uncertain: false, reason: '' };
+        if (isOnWelcomePage() || isOfferWallPage(roots) || isNonGainOfferWallPage(roots) || detectAyetScreenoutPage(roots)) return { uncertain: false, reason: '' };
+        // Give async pre-survey questionnaires (e.g. offers.cpx-research.com) a moment to mount before falling back to AI
+        if (allBlocks.length === 0 && typeof performance !== 'undefined' && performance.now() < 3500) {
+            return { uncertain: false, reason: '' };
+        }
         if (detectBlockingCaptcha(roots, allBlocks.length > 0)) return { uncertain: false, reason: '' };
         if (detectEndOfSurveyPage(roots) || detectSurveyFailureEndPage(roots)) return { uncertain: false, reason: '' };
         if (allBlocks.length === 0 && !findNextOrSubmitButton(roots) && (findVideoGateOnPage(roots) || detectTimedNextDelayMs(roots) > 0)) {
