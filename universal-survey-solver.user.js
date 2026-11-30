@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.82
+// @version      1.1.83
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -81,7 +81,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.82';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.83';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -1341,15 +1341,11 @@
                 const idMatch = href.match(/\/survey-clk\/([^/?#]+\/\d+)/i);
                 const id = idMatch ? idMatch[1] : (href || txt.slice(0, 60));
 
-                const providerImg = el.querySelector('img[class*="providerIcon" i], img[alt="Prime Surveys" i], img[alt]:not([alt=""])');
+                const providerImg = el.querySelector('img[class*="providerIcon" i], img[alt]:not([alt=""])');
                 const providerImgAlt = (providerImg?.getAttribute('alt') || '').trim();
-                const providerImgSrc = (providerImg?.getAttribute('src') || '').trim();
                 const hrefProvM = href.match(/\/survey-clk\/([^/?#]+)/i);
                 const rawProv = (providerImgAlt || (hrefProvM ? decodeURIComponent(hrefProvM[1]) : '') || '').trim().toLowerCase();
-                const isPrimeIcon = providerImgSrc.startsWith('data:image/webp;base64,UklGRiYKAABXRUJQVlA4TBkKAAAvNsAPEE0obNu2gZqd');
-                const isPrime = isPrimeIcon || /\bprime\s*surveys?\b/i.test(providerImgAlt) || /\/survey-clk\/prime-|\/Prime(?:%20|\s)+Surveys\/|primeearn\.com/i.test(href);
-                const isAyet = /\bayet/i.test(rawProv) || /\/survey-clk\/[^/]*ayet|ayetstudios|ayet\.io/i.test(href);
-                const providerKey = isPrime ? 'prime' : (isAyet ? 'ayet' : (rawProv.replace(/[^a-z0-9]+/g, '') || 'other'));
+                const providerKey = rawProv.replace(/[^a-z0-9]+/g, '') || 'other';
 
                 // Parse star rating from Lucide star SVGs (full filled star = 1, halfStarForeground = 0.5, brand-surface = 0)
                 let stars = 0;
@@ -1369,8 +1365,9 @@
 
                 const effMins = mins > 0 ? mins : 12;
                 const cpm = reward / effMins;
-                const score = Math.min(cpm, 160) + (stars * 18) - (isAyet ? 140 : 0);
-                cards.push({ el, id, text: txt, score, cpm, isGainCard: true, isPrime, isAyet, providerKey, mins, stars, reward });
+                // Brand-agnostic score driven purely by stars, coins/min, and total coins
+                const score = Math.min(cpm, 180) + (stars * 20) + Math.min(reward / 50, 30);
+                cards.push({ el, id, text: txt, score, cpm, isGainCard: true, providerKey, mins, stars, reward });
             }
         }
 
@@ -3548,36 +3545,32 @@
                         let available = [];
                         if (isGainWall) {
                             const unpickedAll = cards.filter(c => !recentIds.has(c.id));
-                            // Skip providers currently in 20-min dead-router timeout (e.g. ayeT after 2 consecutive 0-question exits)
-                            const healthy = unpickedAll.filter(c => !isProviderInTimeout(c.providerKey));
-                            const nonAyet = healthy.filter(c => !c.isAyet);
+                            // Still respect automatic 20-min dead-router timeout for any provider that dies twice with 0 questions
+                            const pool = unpickedAll.filter(c => !isProviderInTimeout(c.providerKey));
 
-                            // Pass 0: Prime Surveys with >=3★ rating, 3-25m, >=150c, >=20c/m
-                            const tier1Prime = healthy.filter(c =>
-                                c.isPrime &&
-                                (c.stars || 0) >= 3 &&
-                                c.mins >= 3 && c.mins <= 25 &&
-                                c.reward >= 150 &&
-                                (c.cpm || 0) >= 20
+                            // Pass 0: Best overall by stars, coins, and time (3.5★+, 3-20m, >=200c, >=25c/m) — brand-agnostic
+                            const tier0 = pool.filter(c =>
+                                (c.stars || 0) >= 3.5 &&
+                                c.mins >= 3 && c.mins <= 20 &&
+                                c.reward >= 200 &&
+                                (c.cpm || 0) >= 25
                             );
-                            if (tier1Prime.length > 0) {
-                                available = tier1Prime;
+                            if (tier0.length > 0) {
+                                available = tier0;
                             } else if (gainWallScanPass >= 1) {
-                                // Pass 1: Any Prime Surveys (1-30m, >=100c) before falling back to other providers
-                                const tier2Prime = healthy.filter(c =>
-                                    c.isPrime &&
-                                    c.mins >= 1 && c.mins <= 30 &&
-                                    c.reward >= 100
+                                // Pass 1: Solid value (2.5★+ OR unrated high-pay >=300c & >=35c/m; 2-25m, >=150c, >=15c/m)
+                                const tier1 = pool.filter(c =>
+                                    ((c.stars || 0) >= 2.5 || ((c.stars || 0) === 0 && c.reward >= 300 && (c.cpm || 0) >= 35)) &&
+                                    c.mins >= 2 && c.mins <= 25 &&
+                                    c.reward >= 150 &&
+                                    (c.cpm || 0) >= 15
                                 );
-                                if (tier2Prime.length > 0) {
-                                    available = tier2Prime;
+                                if (tier1.length > 0) {
+                                    available = tier1;
                                 } else if (gainWallScanPass >= 2) {
-                                    // Pass 2: Healthy non-ayeT providers (3.5★+ first, then any reasonable window); never pick dead ayeT unless nothing else exists
-                                    const fallbackStarred = nonAyet.filter(c => (c.stars || 0) >= 3.5 && c.mins >= 3 && c.mins <= 30 && c.reward >= 150);
-                                    const fallbackGood = nonAyet.filter(c => c.mins >= 3 && c.mins <= 30 && c.reward >= 100);
-                                    available = fallbackStarred.length > 0
-                                        ? fallbackStarred
-                                        : (fallbackGood.length > 0 ? fallbackGood : nonAyet);
+                                    // Pass 2: Broad reasonable window (1-30m, >=100c), then any healthy unpicked card
+                                    const tier2 = pool.filter(c => c.mins >= 1 && c.mins <= 30 && c.reward >= 100);
+                                    available = tier2.length > 0 ? tier2 : (pool.length > 0 ? pool : unpickedAll);
                                 }
                             }
                         } else {
@@ -3590,19 +3583,19 @@
                                 .find(b => isElementVisible(b) && !b.disabled && !isHudElement(b));
                             if (nextPageBtn) {
                                 const pageInd = queryAllInRoots(roots, '[class*="pageIndicator" i]').find(el => isElementVisible(el))?.textContent?.trim() || '';
-                                const passLabel = gainWallScanPass === 0 ? '3★+ Prime' : (gainWallScanPass === 1 ? 'Prime' : 'non-ayeT');
+                                const passLabel = gainWallScanPass === 0 ? '3.5★+ top' : (gainWallScanPass === 1 ? '2.5★+ good' : 'all');
                                 updateHUD(pageInd ? `Scanning ${passLabel} (${pageInd})...` : `Scanning ${passLabel}...`, 'farming');
                                 await triggerNativeClick(nextPageBtn, null, null);
                                 await abortableSleep(randomBetween(700, 1100));
                                 continue;
                             }
-                            // Reached last page — rewind to page 1 and advance priority pass (0 -> 1 Prime -> 2 healthy non-ayeT)
+                            // Reached last page — rewind to page 1 and relax stars/coins/time tier (0 -> 1 -> 2)
                             if (gainWallScanPass < 2) {
                                 gainWallScanPass++;
-                                updateHUD(gainWallScanPass === 1 ? 'Rewinding for Prime...' : 'Rewinding for fallback...', 'farming');
+                                updateHUD(gainWallScanPass === 1 ? 'Rewinding (2.5★+ tier)...' : 'Rewinding (all tier)...', 'farming');
                             } else {
                                 gainWallScanPass = 0;
-                                updateHUD('No healthy surveys; waiting...', 'info');
+                                updateHUD('No eligible surveys; waiting...', 'info');
                                 await abortableSleep(15000);
                                 if (abortRequested || !autoFarmActive) return;
                             }
@@ -3618,11 +3611,11 @@
                             continue;
                         }
 
-                        // Rank Prime strictly ahead of non-Prime, non-ayeT ahead of ayeT, then balanced star+CPM score
+                        // Rank purely by stars, coins, and time (no brand/provider preference)
                         available.sort((a, b) => {
-                            if (Boolean(b.isPrime) !== Boolean(a.isPrime)) return b.isPrime ? 1 : -1;
-                            if (Boolean(a.isAyet) !== Boolean(b.isAyet)) return a.isAyet ? 1 : -1;
                             if (b.score !== a.score) return b.score - a.score;
+                            if ((b.stars || 0) !== (a.stars || 0)) return (b.stars || 0) - (a.stars || 0);
+                            if ((b.cpm || 0) !== (a.cpm || 0)) return (b.cpm || 0) - (a.cpm || 0);
                             return (b.reward || 0) - (a.reward || 0);
                         });
                         gainWallScanPass = 0;
@@ -3631,7 +3624,7 @@
                         if (chosen.providerKey) markLastPickedProvider(chosen.providerKey);
                         const starTag = chosen.stars ? `${chosen.stars}★ ` : '';
                         const pickTag = chosen.isGainCard
-                            ? `${chosen.isPrime ? 'Prime' : 'Survey'} ${starTag}${Math.round(chosen.reward || 0)}c/${chosen.mins || '?'}m`
+                            ? `${starTag}${Math.round(chosen.reward || 0)}c/${chosen.mins || '?'}m`
                             : 'survey';
                         updateHUD(`Picking ${pickTag}...`, 'farming');
                         await abortableSleep(randomBetween(700, 1200));
