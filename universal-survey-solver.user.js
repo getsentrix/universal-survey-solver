@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.83
+// @version      1.1.85
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -81,7 +81,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.83';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.85';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -2976,6 +2976,64 @@
         return false;
     }
 
+    function findEndOfSurveyRedirectLink(cachedRoots = null) {
+        try {
+            const roots = cachedRoots || collectDocumentRoots();
+            const bodyText = (document.body?.innerText || '').slice(0, 2000);
+            if (!/\b(not\s+redirected|redirected\s+automatically)\b/i.test(bodyText)) return null;
+            return queryAllInRoots(roots, 'a[href]')
+                .find(a => {
+                    if (!isElementVisible(a) || isHudElement(a)) return false;
+                    const txt = (a.innerText || '').replace(/\s+/g, ' ').trim();
+                    return /^(?:click\s+)?here$/i.test(txt);
+                }) || null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function detectEmailOrSmsVerificationGate(cachedRoots = null) {
+        try {
+            const bodyText = (document.body?.innerText || '').slice(0, 3000);
+            if (/\b(email\s+verification\s+is\s+required|please\s+click\s+the\s+verify\s+button\s+to\s+verify\s+your\s+email|we\s+sent\s+a\s+(?:confirmation|verification)\s+code\s+to\s+your\s+(?:email|phone|mobile)|enter\s+(?:the\s+)?(?:6[- ]?digit|verification|confirmation)\s+code\s+(?:sent\s+to|we\s+sent)|verify\s+your\s+(?:email\s+address|phone\s+number)\s+to\s+(?:continue|proceed|qualify))\b/i.test(bodyText)) {
+                return true;
+            }
+        } catch (e) {}
+        return false;
+    }
+
+    async function dismissCookieConsentBanner(cachedRoots = null) {
+        try {
+            const roots = cachedRoots || collectDocumentRoots();
+            const directAccept = queryAllInRoots(
+                roots,
+                '#onetrust-accept-btn-handler, .cky-btn-accept, [data-cky-tag="accept-button"], button[id*="accept-cookie" i], button[class*="accept-cookie" i]'
+            ).find(el => isElementVisible(el) && !el.disabled && !isHudElement(el));
+            if (directAccept) {
+                updateHUD('Accepting cookies...', 'farming');
+                await triggerNativeClick(directAccept, null, null);
+                await abortableSleep(450);
+                return true;
+            }
+            const bodyText = (document.body?.innerText || '').slice(0, 1800);
+            if (/\b(customis?e\s+consent\s+preferences|we\s+use\s+cookies|cookie\s+(?:consent|preferences|settings))\b/i.test(bodyText)) {
+                const acceptBtn = queryAllInRoots(roots, 'button, a[role="button"], input[type="button"], input[type="submit"]')
+                    .find(el => {
+                        if (!isElementVisible(el) || el.disabled || isHudElement(el)) return false;
+                        const txt = (el.innerText || el.value || '').replace(/\s+/g, ' ').trim();
+                        return /^(accept\s+all(?:\s+cookies)?|accept\s+cookies|allow\s+all(?:\s+cookies)?)$/i.test(txt);
+                    });
+                if (acceptBtn) {
+                    updateHUD('Accepting cookies...', 'farming');
+                    await triggerNativeClick(acceptBtn, null, null);
+                    await abortableSleep(450);
+                    return true;
+                }
+            }
+        } catch (e) {}
+        return false;
+    }
+
     function detectEndOfSurveyPage(cachedRoots = null) {
         try {
             const roots = cachedRoots || collectDocumentRoots();
@@ -2986,16 +3044,16 @@
             const hasActiveInputs = queryAllInRoots(
                 roots,
                 'input:not([type="hidden"]), select, textarea, [role="radio"], [role="checkbox"], [role="listbox"][aria-expanded], [data-testid^="option-"], .sq-atm1d-button, .sq-ranksort-card, .sq-cardrating-button, .qartstool ._rowpicker'
-            ).some(el => isElementVisible(el) && !isHudElement(el));
+            ).some(el => isElementVisible(el) && !isHudElement(el) && !el.closest('[data-test-id="ps_feedback_modal"], [data-testid="ps_feedback_modal"]'));
             if (hasActiveInputs) return false;
             if (findAllQuestionBlocksOnPage(roots).length > 0) return false;
         } catch (e) {}
 
         const bodyText = (document.body?.innerText || '').slice(0, 3000);
-        if (/\b(thank you for completing|survey (?:is )?complete|you have completed|unfortunately[,\s]+you (?:did not|do not) qualify|not a match for this survey|screened out|quota full|redirecting you back|your response has been recorded)\b/i.test(bodyText)) {
+        if (/\b(those\s+are\s+all\s+the\s+questions\s+we\s+have\s+for\s+you|thank\s+you\s+for\s+completing|survey\s+(?:is\s+)?complete|you\s+have\s+completed|unfortunately[,\s]+you\s+(?:did\s+not|didn['’]?t|do\s+not|don['’]?t)\s+qualify|not\s+a\s+match\s+for\s+this\s+survey|screened\s+out|quota\s+full|redirecting\s+you\s+back|your\s+response\s+has\s+been\s+recorded)\b/i.test(bodyText)) {
             return true;
         }
-        if (/\bthank you for (?:participating|taking|your time)\b/i.test(bodyText) &&
+        if (/\bthank\s+you\s+(?:very\s+much\s+|so\s+much\s+)?for\s+(?:participating|taking|your\s+time)\b/i.test(bodyText) &&
             !/\b(will take|minutes to complete|to begin|to continue|click next|confidentiality notice|attention[- ]check)\b/i.test(bodyText)) {
             return true;
         }
@@ -3029,10 +3087,18 @@
         try {
             const roots = cachedRoots || collectDocumentRoots();
             if (detectAyetScreenoutPage(roots)) return true;
+
+            const bodyText = (document.body?.innerText || '').slice(0, 3000);
+            // Prime Surveys /qualify screenout page (may render a hidden/inline "What happened?" feedback form underneath)
+            if (/\byou\s+didn['’]?t\s+qualify\s+this\s+time\b/i.test(bodyText) ||
+                /\bunfortunately[,\s]+you\s+(?:didn['’]?t|did\s+not|don['’]?t|do\s+not)\s+qualify\s+for\s+this\s+survey\b/i.test(bodyText)) {
+                return true;
+            }
+
             const hasActiveInputs = queryAllInRoots(
                 roots,
                 'input:not([type="hidden"]), select, textarea, [role="radio"], [role="checkbox"], [role="listbox"][aria-expanded], [data-testid^="option-"], .sq-atm1d-button, .sq-ranksort-card, .sq-cardrating-button, .qartstool ._rowpicker'
-            ).some(el => isElementVisible(el) && !isHudElement(el));
+            ).some(el => isElementVisible(el) && !isHudElement(el) && !el.closest('[data-test-id="ps_feedback_modal"], [data-testid="ps_feedback_modal"]'));
             if (hasActiveInputs) return false;
             if (findAllQuestionBlocksOnPage(roots).length > 0) return false;
 
@@ -3045,13 +3111,12 @@
             const noSurveyEl = queryAllInRoots(roots, '#nosurveys, #nosurveys2').find(el => isElementVisible(el));
             if (noSurveyEl) return true;
 
-            const bodyText = (document.body?.innerText || '').slice(0, 3000);
             // Explicit screenout-with-reroute pages (once reroute cap is hit) and 403 / fatal technical issue pages
-            if (/\b(sorry[,\s]+this\s+survey\s+screened\s+you\s+out|screened\s+you\s+out|unfortunately[,\s]+you\s+(?:did\s+not|do\s+not)\s+qualify|there\s+has\s+been\s+an\s+issue\s+with\s+this\s+survey|please\s+close\s+this\s+window\s+and\s+try\s+another\s+survey)\b/i.test(bodyText)) {
+            if (/\b(sorry[,\s]+this\s+survey\s+screened\s+you\s+out|screened\s+you\s+out|unfortunately[,\s]+you\s+(?:did\s+not|didn['’]?t|do\s+not|don['’]?t)\s+qualify|there\s+has\s+been\s+an\s+issue\s+with\s+this\s+survey|please\s+close\s+this\s+window\s+and\s+try\s+another\s+survey)\b/i.test(bodyText)) {
                 return true;
             }
             if (findNextOrSubmitButton(roots)) return false;
-            return /\b((?:wasn'?t|not)\s+a\s+match\s+for\s+(?:this\s+survey|this\s+study|your\s+profile)|study\s+wasn'?t\s+a\s+match|screened\s+out|disqualified|quota\s+full|achieved\s+its\s+desired\s+number\s+of\s+completions|reached\s+(?:its|the)\s+(?:desired|maximum|target|required)\s+number\s+of\s+(?:completions|responses|participants)|no\s+longer\s+accepting\s+(?:responses|participants)|thank\s+you\s+for\s+trying\s+to\s+participate|no\s+surveys?\s+(?:are\s+)?available|survey\s+(?:is\s+)?(?:closed|full|no\s+longer\s+available|expired|ended)|already\s+(?:taken|completed)\s+this\s+survey|not\s+eligible\s+for\s+this\s+survey|sorry[,\s]+(?:you\s+(?:do\s+not|did\s+not)\s+qualify|this\s+survey\s+is\s+(?:closed|full|no\s+longer\s+available))|something\s+went\s+wrong|unable\s+to\s+continue\s+this\s+survey)\b/i.test(bodyText);
+            return /\b((?:wasn'?t|not)\s+a\s+match\s+for\s+(?:this\s+survey|this\s+study|your\s+profile)|study\s+wasn'?t\s+a\s+match|screened\s+out|disqualified|quota\s+full|achieved\s+its\s+desired\s+number\s+of\s+completions|reached\s+(?:its|the)\s+(?:desired|maximum|target|required)\s+number\s+of\s+(?:completions|responses|participants)|no\s+longer\s+accepting\s+(?:responses|participants)|thank\s+you\s+for\s+trying\s+to\s+participate|no\s+surveys?\s+(?:are\s+)?available|survey\s+(?:is\s+)?(?:closed|full|no\s+longer\s+available|expired|ended)|already\s+(?:taken|completed)\s+this\s+survey|not\s+eligible\s+for\s+this\s+survey|sorry[,\s]+(?:you\s+(?:do\s+not|don['’]?t|did\s+not|didn['’]?t)\s+qualify|this\s+survey\s+is\s+(?:closed|full|no\s+longer\s+available))|something\s+went\s+wrong|unable\s+to\s+continue\s+this\s+survey)\b/i.test(bodyText);
         } catch (e) {}
         return false;
     }
@@ -3486,6 +3551,24 @@
                     continue;
                 }
 
+                // Exit cleanly on email/SMS OTP verification gates (e.g. FlashSurveys PII 6-digit code)
+                if (!onOfferWallNow && detectEmailOrSmsVerificationGate(roots)) {
+                    clearSessionMemory();
+                    writeReloadStuckState('', 0);
+                    if (isTrueAutoEnabled()) {
+                        returnToWallForTrueAuto('email verification', 'info', { force: true, closeTab: true });
+                    } else {
+                        triggerAbort('Paused: email verification', 'error');
+                    }
+                    return;
+                }
+
+                // Dismiss blocking cookie consent modals (e.g. PureSpectrum CookieYes "Accept All") before solving
+                if (!onOfferWallNow && await dismissCookieConsentBanner(roots)) {
+                    if (abortRequested || !autoFarmActive) return;
+                    continue;
+                }
+
                 // Dismiss blocking PrimeEarn feedback modal ("What happened?") when visible on return
                 const feedbackModalOpen = queryAllInRoots(roots, '[data-test-id="ps_feedback_modal"], [data-testid="ps_feedback_modal"]')
                     .some(el => isElementVisible(el));
@@ -3777,7 +3860,20 @@
                     return;
                 }
 
-                let stillUnanswered = aiHandledOnPage ? [] : postBlocks.filter(b => !isBlockAnswered(b));
+                const hasExclusiveOptOutSibling = (blk, allList) => {
+                    if (!blk || blk.type !== 'choices' || !blk.prompt) return false;
+                    const normP = blk.prompt.replace(/\s+/g, ' ').trim().toLowerCase();
+                    return allList.some(other =>
+                        other !== blk &&
+                        other.type === 'choices' &&
+                        (other.prompt || '').replace(/\s+/g, ' ').trim().toLowerCase() === normP &&
+                        other.choices.some(c =>
+                            ((c.input && c.input.checked) || isChoiceMarkedSelected(c, other.prompt)) &&
+                            ((c.input && isNoAnswerOptOutToggle(c.input)) || /\b(none\s+of\s+(?:the\s+above|these)|i\s+have\s+not\s+(?:played|used|purchased|done)\s+any|not\s+applicable|prefer\s+not\s+to)\b/i.test(c.text || ''))
+                        )
+                    );
+                };
+                let stillUnanswered = aiHandledOnPage ? [] : postBlocks.filter(b => !isBlockAnswered(b) && !hasExclusiveOptOutSibling(b, postBlocks));
                 if (stillUnanswered.length > 0) {
                     await abortableSleep(400);
                     if (abortRequested || !autoFarmActive) return;
@@ -3800,7 +3896,7 @@
                     if (retryRes && retryRes.aiSolved) aiHandledOnPage = true;
                     postRoots = collectDocumentRoots();
                     postBlocks = findAllQuestionBlocksOnPage(postRoots);
-                    stillUnanswered = aiHandledOnPage ? [] : postBlocks.filter(b => !isBlockAnswered(b));
+                    stillUnanswered = aiHandledOnPage ? [] : postBlocks.filter(b => !isBlockAnswered(b) && !hasExclusiveOptOutSibling(b, postBlocks));
                 }
                 let nextBtn = findNextOrSubmitButton(postRoots);
                 const videoGate = stillUnanswered.length === 0 ? findVideoGateOnPage(postRoots) : null;
@@ -3914,6 +4010,13 @@
                         return;
                     }
                     if (detectEndOfSurveyPage(postRoots)) {
+                        const redirLink = findEndOfSurveyRedirectLink(postRoots);
+                        if (redirLink) {
+                            updateHUD('Clicking redirect link...', 'active');
+                            await triggerNativeClick(redirLink, null, null);
+                            await abortableSleep(2000);
+                            if (abortRequested || !autoFarmActive) return;
+                        }
                         clearSessionMemory();
                         if (isTrueAutoEnabled() && !isOfferWallPage(postRoots)) {
                             updateHUD('Finished: returning to gain.gg...', 'active');
@@ -4386,6 +4489,24 @@
             if (score >= bestScore) {
                 bestScore = score;
                 bestBtn = btn;
+            }
+        }
+
+        if (!bestBtn) {
+            const divCandidates = queryAllInRoots(roots, 'div, span').filter(el => {
+                if (!isElementVisible(el) || isHudElement(el) || isInsideMediaPlayerChrome(el)) return false;
+                if (el.closest('header, nav, footer, [role="banner"], [role="navigation"], [role="contentinfo"]')) return false;
+                if (el.children.length > 2) return false;
+                const txt = (el.innerText || '').replace(/\s+/g, ' ').trim();
+                if (!/^(?:next|continue|submit|proceed|start|finish|confirm)$/i.test(txt)) return false;
+                const r = el.getBoundingClientRect();
+                if (r.width < 32 || r.width > 360 || r.height < 20 || r.height > 90) return false;
+                const st = window.getComputedStyle(el);
+                const cls = typeof el.className === 'string' ? el.className : '';
+                return st.cursor === 'pointer' || Boolean(el.getAttribute('onclick')) || /\b(btn|button|next|continue|submit)\b/i.test(cls);
+            });
+            if (divCandidates.length > 0) {
+                bestBtn = divCandidates[divCandidates.length - 1];
             }
         }
 
@@ -5366,20 +5487,28 @@
             }
         }
 
-        // B0. Confirmit / Toluna Dynamic Open-Text Lists (.cf-question--open-list / .sqotlContainer)
+        // B0. Confirmit / Forsta / Toluna Dynamic Open-Text Lists (.cf-question--open-list / .sqotlContainer)
         const openListContainers = queryAllInRoots(roots, '.cf-question--open-list, .sqotlContainer')
             .filter(c => isElementVisible(c) && !isHudElement(c));
         for (const container of openListContainers) {
-            const otlInputs = Array.from(container.querySelectorAll('input.sqOTLInput, .oeContainer.sqlOTL input[type="text"]'));
+            const otlInputs = Array.from(container.querySelectorAll(
+                'input.cf-open-list-answer__input, .cf-open-list-answer input[type="text"], input.sqOTLInput, .oeContainer.sqlOTL input[type="text"], .cf-grid-layout__row input[type="text"], input.cf-text-box'
+            )).filter(inp => !inp.disabled && !inp.readOnly);
             if (otlInputs.length === 0) continue;
             if (otlInputs.some(inp => handledInputs.has(inp))) continue;
+            // Claim ALL rows (including progressively revealed display:none rows) so Section B/G never loop on newly revealed boxes
             otlInputs.forEach(inp => handledInputs.add(inp));
-            const targetCount = Math.min(3, otlInputs.length);
+            const visibleOtl = otlInputs.filter(inp => isElementVisible(inp));
+            const targetCount = Math.min(3, Math.max(1, visibleOtl.length || otlInputs.length));
             const filledCount = otlInputs.filter(inp => (inp.value || '').trim() !== '').length;
             const qWrap = container.closest('.cf-question') || container;
-            const prompt = cleanOptionText(qWrap.querySelector('.cf-question__text, .cf-question__title')?.innerText) ||
-                extractPromptAboveGroup(otlInputs[0], allVisibleInputs) ||
-                findPromptAboveElement(otlInputs[0]) ||
+            const qText = cleanOptionText(qWrap.querySelector('.cf-question__text')?.innerText || '');
+            const qInstr = cleanOptionText(qWrap.querySelector('.cf-question__instruction')?.innerText || '');
+            const qTitle = cleanOptionText(qWrap.querySelector('.cf-question__title')?.innerText || '');
+            const anchorEl = visibleOtl[0] || otlInputs[0];
+            const prompt = [qText || qTitle, qInstr].filter(Boolean).join('\n') ||
+                extractPromptAboveGroup(anchorEl, allVisibleInputs) ||
+                findPromptAboveElement(anchorEl) ||
                 'Please list your responses.';
             blocks.push({
                 type: 'open_list',
@@ -5387,7 +5516,7 @@
                 targetCount,
                 prompt,
                 isAnswered: filledCount >= targetCount,
-                element: otlInputs[0]
+                element: anchorEl
             });
         }
 
@@ -6165,8 +6294,19 @@
             blocks.push({ type: 'select', element: s, isAnswered, prompt });
         }
 
-        // F1. Custom ARIA / JS Dropdowns (including SurveyJS nested comboboxes & Google Forms [role="listbox"][aria-expanded])
-        const customDropdowns = queryAllInRoots(roots, '.sd-dropdown[role="combobox"], [role="combobox"], [aria-haspopup="listbox"], [role="listbox"][aria-expanded], .select2-selection, .choices__inner')
+        // F1. Custom ARIA / JS Dropdowns (including SurveyJS nested comboboxes, Google Forms, & SurveyRouter "Select..." divs)
+        const selectPlaceholderDivs = queryAllInRoots(roots, 'div, button').filter(el => {
+            if (!isElementVisible(el) || isHudElement(el) || el.closest('header, nav, footer, [role="banner"], [role="navigation"]')) return false;
+            if (el.children.length > 2) return false;
+            const txt = (el.innerText || '').replace(/\s+/g, ' ').trim();
+            if (!/^(?:select\.{2,3}|please\s+select\.{0,3}|choose\.{2,3})$/i.test(txt)) return false;
+            const r = el.getBoundingClientRect();
+            return r.width >= 60 && r.height >= 22 && r.height <= 64 && window.getComputedStyle(el).cursor === 'pointer';
+        });
+        const customDropdowns = Array.from(new Set([
+            ...queryAllInRoots(roots, '.sd-dropdown[role="combobox"], [role="combobox"], [aria-haspopup="listbox"], [role="listbox"][aria-expanded], .select2-selection, .choices__inner'),
+            ...selectPlaceholderDivs
+        ]))
             .filter(el => {
                 if (!isElementVisible(el) || isHudElement(el) || el.closest('header, nav, footer, [role="banner"], [role="navigation"]')) return false;
                 if (blocks.some(b => b.element === el || b.element.contains(el) || el.contains(b.element) || (b.type === 'select' && (getSelectVisualElement(b.element) === el || getBootstrapSelectContainer(b.element)?.contains(el))))) return false;
@@ -6892,14 +7032,15 @@ Return one consistent US location with country, state, county (without the word 
         }
         const dob = parseDobParts(p.dob);
         if (dob) {
-            if (/\b(birth\s*year|year\s*of\s*birth|year\s*born|^year$)\b/i.test(sig)) {
+            const opt0 = (selectEl?.options?.[0]?.text || '').replace(/\s+/g, ' ').trim().toLowerCase();
+            if (/^(?:select\s+)?(?:birth\s*)?year$/i.test(opt0) || /\b(birth\s*year|year\s*of\s*birth|year\s*born)\b/i.test(sig)) {
                 return matchChoiceByTargetValue(choices, String(dob.year), selectEl);
             }
-            if (/\b(birth\s*month|month\s*of\s*birth|month\s*born|^month$)\b/i.test(sig)) {
+            if (/^(?:select\s+)?(?:birth\s*)?month$/i.test(opt0) || /\b(birth\s*month|month\s*of\s*birth|month\s*born)\b/i.test(sig)) {
                 return matchChoiceByTargetValue(choices, MONTH_NAMES_FULL[dob.month - 1], selectEl) ||
                     matchChoiceByTargetValue(choices, String(dob.month), selectEl);
             }
-            if (/\b(birth\s*day|day\s*of\s*birth|day\s*born|^day$)\b/i.test(sig)) {
+            if (/^(?:select\s+)?(?:birth\s*)?day$/i.test(opt0) || /\b(birth\s*day|day\s*of\s*birth|day\s*born)\b/i.test(sig)) {
                 return matchChoiceByTargetValue(choices, String(dob.day), selectEl);
             }
         }
@@ -7697,14 +7838,18 @@ RULES:
                 .map(a => String(a || '').replace(/[,;].*$/, '').trim())
                 .filter(Boolean);
 
+            const usedVals = new Set(existing.map(v => v.toLowerCase()));
             for (let k = 0; k < needed; k++) {
                 if (abortRequested) return;
-                const nextInp = block.inputs.find(inp => !inp.disabled && !inp.readOnly && !(inp.value || '').trim());
+                const nextInp = block.inputs.find(inp => isElementVisible(inp) && !inp.disabled && !inp.readOnly && !(inp.value || '').trim()) ||
+                    block.inputs.find(inp => !inp.disabled && !inp.readOnly && !(inp.value || '').trim());
                 if (!nextInp) break;
-                const val = answers[k] || answers[0] || 'YouTube';
+                const candidate = answers.find(a => a && !usedVals.has(a.toLowerCase()));
+                if (!candidate) break;
+                usedVals.add(candidate.toLowerCase());
                 clearTargetContent(nextInp);
-                await simulateTyping(nextInp, val, {});
-                recordSessionAnswer(`${prompt} (#${existing.length + k + 1})`, val);
+                await simulateTyping(nextInp, candidate, {});
+                recordSessionAnswer(`${prompt} (#${existing.length + k + 1})`, candidate);
                 if (abortRequested) return;
                 await abortableSleep(220);
             }
@@ -9566,7 +9711,11 @@ RULES:
             return { uncertain: false, reason: '' };
         }
         if (detectBlockingCaptcha(roots, allBlocks.length > 0)) return { uncertain: false, reason: '' };
-        if (detectEndOfSurveyPage(roots) || detectSurveyFailureEndPage(roots)) return { uncertain: false, reason: '' };
+        if (detectEndOfSurveyPage(roots) || detectSurveyFailureEndPage(roots) || detectEmailOrSmsVerificationGate(roots)) return { uncertain: false, reason: '' };
+        const qualifyNextBtn = findNextOrSubmitButton(roots);
+        if (allBlocks.length === 0 && qualifyNextBtn && /\byou['’]?ve\s+qualified\s+for\s+this\s+survey\b/i.test((document.body?.innerText || '').slice(0, 1500))) {
+            return { uncertain: false, reason: '' };
+        }
         if (allBlocks.length === 0 && !findNextOrSubmitButton(roots) && (findVideoGateOnPage(roots) || detectTimedNextDelayMs(roots) > 0)) {
             return { uncertain: false, reason: '' };
         }
@@ -9624,7 +9773,7 @@ RULES:
                 const looksLikeFormatMismatch = /\b(rank|drag|drop|order|allocate|distribute|constant\s*sum|slider|move\s+the\s+bar|type\s+your|enter\s+a\s+number|table\s+below|each\s+row|rate\s+each)\b/i.test(p);
                 const tinyOrDuplicateLabels = uniqueTexts.size < Math.max(2, Math.floor(texts.length * 0.6)) ||
                     texts.every(t => t.length <= 2);
-                if (p.length < 12 || looksLikeFormatMismatch || tinyOrDuplicateLabels) {
+                if ((p.length < 6 || (p.length < 10 && !p.endsWith('?'))) || looksLikeFormatMismatch || tinyOrDuplicateLabels) {
                     return { uncertain: true, reason: 'heuristic_format_uncertain' };
                 }
             }
