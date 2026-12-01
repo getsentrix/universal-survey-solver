@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.92
+// @version      1.1.93
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -110,7 +110,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.92';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.93';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -143,6 +143,7 @@
     const GM_KEY_SCREENOUT_COOLDOWN = '__gt_screenout_cooldown_v1';
     const GM_KEY_PROVIDER_HEALTH = '__gt_provider_health_v1';
     const GM_KEY_LAST_PICKED_PROVIDER = '__gt_last_picked_provider_v1';
+    const GM_KEY_MODEL_COOLDOWNS = '__gt_model_cooldowns_v1';
     const MAX_CONSECUTIVE_REROUTES = 2;
     const AF_STATE_TTL_MS = 25 * 60 * 1000;
     const AF_HANDOFF_TTL_MS = 120 * 1000;
@@ -1275,9 +1276,15 @@
             const cpxCards = queryAllInRoots(docRoots, '.point-card[id^="survey_card_"]').filter(el => isElementVisible(el));
             if (cpxCards.length >= 1) return true;
 
-            // PrimeEarn survey list wall
+            // PrimeEarn survey list wall (including loading/dashboard state showing Your income / Best Match / Short Surveys / Most Coins)
             const primeCards = queryAllInRoots(docRoots, '.list-item.survey-item[data-test-id^="ps-survey-"]').filter(el => isElementVisible(el));
             if (primeCards.length >= 2) return true;
+            if (/(?:^|\.)primeearn\.com$/i.test(location.hostname)) {
+                const wallTxt = (document.body?.innerText || '').slice(0, 1500);
+                if (/\b(?:best\s+match|short\s+surveys|most\s+coins)\b/i.test(wallTxt) && /\b(?:your\s+income|coins)\b/i.test(wallTxt)) {
+                    return true;
+                }
+            }
         } catch (e) {}
         return false;
     }
@@ -2856,7 +2863,7 @@
             return 'overlay';
         }
         const bodyText = (document.body?.innerText || '').slice(0, 2500);
-        if (/\bdrag\s+each\s+number\s+into\s+the\s+boxes\s+below\s+to\s+match\b/i.test(bodyText)) {
+        if (/\b(?:drag\s+each\s+number\s+into\s+the\s+boxes\s+below\s+to\s+match|match\s+the\s+target\s+sequence\s+shown\s+above\s+the\s+puzzle|moving\s+each\s+numbered\s+tile\s+into\s+its\s+matching\s+slot)\b/i.test(bodyText)) {
             return 'overlay';
         }
         if (/\b(?:please\s+)?(?:enter|type)\s+(?:the\s+)?(?:following\s+)?(?:text|characters?|letters?|numbers?|words?|code)\s+(?:that\s+)?(?:you\s+see|shown|displayed)?\s*(?:in\s+the\s+(?:image|text\s*box|box|field)|above|below)/i.test(bodyText)) {
@@ -6290,7 +6297,11 @@
 
         // D5. Clickable Image-Card Galleries (e.g. VoiceFive / Confirmit #phoneCanvas with 1,000+ phone cards & hidden backing radios)
         const phoneCanvases = queryAllInRoots(roots, '#phoneCanvas')
-            .filter(el => isElementVisible(el) && !isHudElement(el) && !handledCardElements.has(el));
+            .filter(el => {
+                if (isHudElement(el) || handledCardElements.has(el)) return false;
+                const st = window.getComputedStyle(el);
+                return st.display !== 'none' && st.visibility !== 'hidden' && parseFloat(st.opacity) > 0;
+            });
         for (const pc of phoneCanvases) {
             const lis = Array.from(pc.querySelectorAll('ul > li')).filter(li => isElementVisible(li) && !handledCardElements.has(li));
             if (lis.length < 2) continue;
@@ -6344,7 +6355,7 @@
                     choices,
                     isAnswered,
                     prompt,
-                    element: pc,
+                    element: choices[0].target,
                     detectionSource: 'phone_canvas'
                 });
             }
@@ -6374,7 +6385,7 @@
             if (blocks.some(b => c.contains(b.element) || b.element.contains(c))) continue;
 
             const children = Array.from(c.children).filter(child => {
-                if (!isElementVisible(child) || child.tagName === 'A' || child.querySelector('a[href]') || handledCardElements.has(child)) return false;
+                if (!isElementVisible(child) || (child.tagName === 'A' && child.getAttribute('role') !== 'button') || (child.tagName !== 'A' && child.querySelector('a[href]:not([role="button"])')) || handledCardElements.has(child)) return false;
                 if (child.matches('[data-testid="confirm-selection"], [data-testid="submit-text"]') || child.querySelector('[data-testid="confirm-selection"], [data-testid="submit-text"]')) return false;
                 if (isSearchOrFilterInput(child)) return false;
                 const nestedInp = child.querySelector('input');
@@ -8753,19 +8764,72 @@ Output strictly a JSON object formatted as: {"counts": [count0, count1, count2]}
         }
     }
 
-    const modelRateLimitCooldownUntil = new Map();
-    const MODEL_429_COOLDOWN_MS = 45000;
+    const MODEL_RPM_COOLDOWN_MS = 20000;
+    const MODEL_DAILY_COOLDOWN_MS = 2 * 60 * 60 * 1000;
 
-    function sendGeminiRequestWithRetry(body, retriesPerModel = 1) {
+    function readModelCooldowns() {
+        try {
+            const raw = gmGet(GM_KEY_MODEL_COOLDOWNS, '');
+            if (!raw) return {};
+            const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+            if (!parsed || typeof parsed !== 'object') return {};
+            const now = Date.now();
+            const out = {};
+            for (const [m, entry] of Object.entries(parsed)) {
+                if (entry && (entry.until || 0) > now) out[m] = entry;
+            }
+            return out;
+        } catch (e) {
+            return {};
+        }
+    }
+
+    function markModelRateLimited(modelName, errMsg = '') {
+        try {
+            const map = readModelCooldowns();
+            const now = Date.now();
+            const prev = map[modelName] || { until: 0, daily: false, hits: 0 };
+            const isDailyHint = /\b(per\s*day|daily|rpd|requests?\s*per\s*day|GenerateRequestsPerDay|PerDayPerProject)\b/i.test(String(errMsg || ''));
+            const isLowDailyModel = /flash-lite/i.test(modelName) && (prev.hits || 0) >= 1;
+            const isDaily = isDailyHint || isLowDailyModel;
+            map[modelName] = {
+                until: now + (isDaily ? MODEL_DAILY_COOLDOWN_MS : MODEL_RPM_COOLDOWN_MS),
+                daily: isDaily,
+                hits: (prev.hits || 0) + 1,
+                ts: now
+            };
+            gmSet(GM_KEY_MODEL_COOLDOWNS, JSON.stringify(map));
+            return isDaily;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    function clearModelCooldown(modelName) {
+        try {
+            const map = readModelCooldowns();
+            if (map[modelName]) {
+                delete map[modelName];
+                gmSet(GM_KEY_MODEL_COOLDOWNS, JSON.stringify(map));
+            }
+        } catch (e) {}
+    }
+
+    function sendGeminiRequestWithRetry(body, retriesPerModel = 1, didRateLimitBackoff = false) {
         const allModels = [MODEL_NAME, ...FALLBACK_MODELS.filter(m => m && m !== MODEL_NAME)];
+        const cooldowns = readModelCooldowns();
         const nowTs = Date.now();
-        const readyModels = allModels.filter(m => (modelRateLimitCooldownUntil.get(m) || 0) <= nowTs);
-        const coolingModels = allModels.filter(m => (modelRateLimitCooldownUntil.get(m) || 0) > nowTs)
-            .sort((a, b) => (modelRateLimitCooldownUntil.get(a) || 0) - (modelRateLimitCooldownUntil.get(b) || 0));
-        const modelQueue = readyModels.length > 0 ? [...readyModels, ...coolingModels] : allModels;
+        // Never queue daily-exhausted models (e.g. gemini-3.5-flash-lite at 500/500 RPD) while other models are available
+        const nonDailyModels = allModels.filter(m => !(cooldowns[m]?.daily && cooldowns[m].until > nowTs));
+        const activePool = nonDailyModels.length > 0 ? nonDailyModels : allModels;
+        const readyModels = activePool.filter(m => (cooldowns[m]?.until || 0) <= nowTs);
+        const coolingModels = activePool.filter(m => (cooldowns[m]?.until || 0) > nowTs)
+            .sort((a, b) => (cooldowns[a]?.until || 0) - (cooldowns[b]?.until || 0));
+        const modelQueue = readyModels.length > 0 ? [...readyModels, ...coolingModels] : activePool;
 
         return new Promise((resolve, reject) => {
-            let sawRateLimit = false;
+            const rateLimitedThisCall = new Set();
+            const dailyExhaustedThisCall = new Set();
 
             const tryModel = (modelIdx, remainingRetries) => {
                 if (abortRequested) {
@@ -8784,8 +8848,9 @@ Output strictly a JSON object formatted as: {"counts": [count0, count1, count2]}
                 let reqHandle = null;
                 const handleTransientFailure = async (errMsg, isRateLimit = false) => {
                     if (isRateLimit) {
-                        sawRateLimit = true;
-                        modelRateLimitCooldownUntil.set(currentModel, Date.now() + MODEL_429_COOLDOWN_MS);
+                        rateLimitedThisCall.add(currentModel);
+                        const markedDaily = markModelRateLimited(currentModel, errMsg);
+                        if (markedDaily) dailyExhaustedThisCall.add(currentModel);
                     }
                     if (abortRequested) return reject(new Error('Aborted'));
                     if (!isRateLimit && remainingRetries > 0) {
@@ -8800,7 +8865,21 @@ Output strictly a JSON object formatted as: {"counts": [count0, count1, count2]}
                         tryModel(modelIdx + 1, retriesPerModel);
                         return;
                     }
-                    if (sawRateLimit) {
+
+                    // If we hit a brief 1-minute RPM/TPM burst (and not every model is daily-exhausted), wait 12s and retry once
+                    const liveCooldowns = readModelCooldowns();
+                    const allModelsDailyExhausted = allModels.every(m => liveCooldowns[m]?.daily && liveCooldowns[m].until > Date.now());
+                    if (rateLimitedThisCall.size > 0 && !allModelsDailyExhausted && !didRateLimitBackoff) {
+                        updateHUD('Rate limit: waiting 12s...', 'working');
+                        await abortableSleep(12000);
+                        if (abortRequested) return reject(new Error('Aborted'));
+                        sendGeminiRequestWithRetry(body, retriesPerModel, true).then(resolve, reject);
+                        return;
+                    }
+
+                    // Only trigger a global hard stop if EVERY model in the pool is rate-limited / daily-exhausted
+                    const allActiveRateLimited = allModels.every(m => rateLimitedThisCall.has(m) || (liveCooldowns[m]?.until || 0) > Date.now());
+                    if (rateLimitedThisCall.size > 0 && (allModelsDailyExhausted || allActiveRateLimited)) {
                         triggerGlobalApiLimitStop(errMsg);
                     }
                     reject(new Error(errMsg));
@@ -8856,6 +8935,7 @@ Output strictly a JSON object formatted as: {"counts": [count0, count1, count2]}
                             reject(new Error(msg));
                             return;
                         }
+                        clearModelCooldown(currentModel);
                         resolve(data);
                     },
                     onerror: async () => {
