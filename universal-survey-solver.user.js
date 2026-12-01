@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.85
+// @version      1.1.86
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -81,7 +81,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.85';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.86';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -4789,6 +4789,18 @@
             return touchedElements.has(b.element) ||
                 Boolean(b.element.closest?.('.activated'));
         }
+        if (b.type === 'isd_card_sort') {
+            if (touchedElements.has(b.element)) return true;
+            if (b.backingInput && (b.backingInput.value || '').trim().length > 0) return true;
+            const pileRects = (b.piles || []).map(p => p.el.getBoundingClientRect());
+            return (b.cards || []).length > 0 && b.cards.every(c => {
+                if (!isElementVisible(c.el)) return true;
+                const cr = c.el.getBoundingClientRect();
+                const cx = cr.left + cr.width / 2;
+                const cy = cr.top + cr.height / 2;
+                return pileRects.some(pr => cx >= pr.left && cx <= pr.right && cy >= pr.top && cy <= pr.bottom);
+            });
+        }
         if (b.type === 'rank_sort') {
             return b.cards.filter(c => c.classList.contains('sq-ranksort-card-dropped')).length >= b.requiredRanks;
         }
@@ -5496,10 +5508,12 @@
             )).filter(inp => !inp.disabled && !inp.readOnly);
             if (otlInputs.length === 0) continue;
             if (otlInputs.some(inp => handledInputs.has(inp))) continue;
+            const visibleOtl = otlInputs.filter(inp => isElementVisible(inp));
+            // Skip custom-plugin questions whose backing open-list input is hidden (e.g. #ISD drag-and-drop card sort)
+            if (visibleOtl.length === 0) continue;
             // Claim ALL rows (including progressively revealed display:none rows) so Section B/G never loop on newly revealed boxes
             otlInputs.forEach(inp => handledInputs.add(inp));
-            const visibleOtl = otlInputs.filter(inp => isElementVisible(inp));
-            const targetCount = Math.min(3, Math.max(1, visibleOtl.length || otlInputs.length));
+            const targetCount = Math.min(3, Math.max(1, visibleOtl.length));
             const filledCount = otlInputs.filter(inp => (inp.value || '').trim() !== '').length;
             const qWrap = container.closest('.cf-question') || container;
             const qText = cleanOptionText(qWrap.querySelector('.cf-question__text')?.innerText || '');
@@ -5977,9 +5991,9 @@
             for (const [, els] of ariaGroupMap.entries()) {
                 const unhandled = els.filter(el => !handledCardElements.has(el));
                 if (unhandled.length >= 2) {
-                    const choices = unhandled.map(el => {
+                    const choices = unhandled.map((el, idx) => {
                         handledCardElements.add(el);
-                        const answerRow = el.closest('.cf-radio-answer, .cf-checkbox-answer, .cf-grid-answer, .cf-carousel__answer, [class*="answer-button" i]');
+                        const answerRow = el.closest('.cf-radio-answer, .cf-checkbox-answer, .cf-grid-answer, .cf-carousel__answer, .cf-answer-button, [class*="answer-button" i]');
                         if (answerRow) handledCardElements.add(answerRow);
                         const innerInput = el.querySelector('input[type="radio"], input[type="checkbox"]');
                         if (innerInput) handledInputs.add(innerInput);
@@ -5994,6 +6008,24 @@
                         );
                         if (!text && otherTextInput) {
                             text = cleanOptionText(otherTextInput.getAttribute('placeholder') || otherTextInput.getAttribute('aria-label') || '') || 'Enter answer (text input)';
+                        }
+                        if (!text) {
+                            const imgHost = answerRow || el;
+                            let img = imgHost.querySelector('img');
+                            if (!img) {
+                                const lbIds = (el.getAttribute('aria-labelledby') || '').trim().split(/\s+/).filter(Boolean);
+                                for (const id of lbIds) {
+                                    const ref = document.getElementById(id);
+                                    if (ref) { img = ref.querySelector('img'); if (img) break; }
+                                }
+                            }
+                            if (img) {
+                                const altTitle = cleanOptionText(img.getAttribute('alt') || img.getAttribute('title') || '');
+                                const srcBase = (img.getAttribute('src') || '').split('?')[0].split('/').pop().replace(/\.[a-z0-9]+$/i, '').replace(/[_-]+/g, ' ').trim();
+                                text = altTitle || (srcBase && !/^(img|image|pic|photo|icon|logo|\d+)$/i.test(srcBase) ? srcBase : `Image Option ${idx + 1}`);
+                            } else {
+                                text = `Option ${idx + 1}`;
+                            }
                         }
                         const rawChecked = el.getAttribute('aria-checked') === 'true' || el.getAttribute('aria-selected') === 'true' || !!(innerInput && innerInput.checked);
                         const isChecked = otherTextInput ? (rawChecked && (otherTextInput.value || '').trim().length > 0) : rawChecked;
@@ -6014,6 +6046,58 @@
                         blocks.push({ type: 'choices', choices, isAnswered, prompt, element: choices[0].target });
                     }
                 }
+            }
+        }
+
+        // D2b. Confirmit / ISD jQuery UI Drag-and-Drop Card Sort (#ISD / ISDDropDownCardSortPlugin)
+        const isdContainers = queryAllInRoots(roots, '#ISD, #rootDiv_, [id^="rootDiv_"]')
+            .filter(el => isElementVisible(el) && !isHudElement(el) && !handledCardElements.has(el));
+        for (const isd of isdContainers) {
+            const piles = Array.from(isd.querySelectorAll('div[id^="pile_"].ui-droppable, div[id^="pile_"]'))
+                .filter(p => isElementVisible(p) && !handledCardElements.has(p));
+            const cards = Array.from(isd.querySelectorAll('div[id^="card_"].ui-draggable, div[id^="card_"]'))
+                .filter(c => isElementVisible(c) && !handledCardElements.has(c));
+            if (piles.length < 2 || cards.length < 1) continue;
+
+            const qWrap = isd.closest('.cf-question, .question, form') || isd.parentElement;
+            const backingInput = qWrap?.querySelector('input.cf-open-list-answer__input, input[id$="_input"]') || null;
+            qWrap?.querySelectorAll('input').forEach(inp => handledInputs.add(inp));
+            handledCardElements.add(isd);
+            piles.forEach(p => handledCardElements.add(p));
+            cards.forEach(c => handledCardElements.add(c));
+
+            let prompt = '';
+            const qTextEl = qWrap?.querySelector('.cf-question__text, .question-text');
+            if (qTextEl) {
+                const clone = qTextEl.cloneNode(true);
+                clone.querySelectorAll('script, style').forEach(n => n.remove());
+                prompt = cleanOptionText(clone.textContent || '');
+            }
+            if (!prompt) prompt = 'Sort each card into the most appropriate pile.';
+
+            const pileItems = piles.map(p => ({
+                el: p,
+                id: p.id || '',
+                text: cleanOptionText(p.querySelector('[id^="pileContent_"]')?.innerText || p.innerText || '')
+            })).filter(p => p.text.length > 0);
+            const cardItems = cards.map(c => ({
+                el: c,
+                id: c.id || '',
+                text: cleanOptionText(c.innerText || '')
+            })).filter(c => c.text.length > 0);
+
+            if (pileItems.length >= 2 && cardItems.length >= 1) {
+                const isdBlock = {
+                    type: 'isd_card_sort',
+                    element: isd,
+                    piles: pileItems,
+                    cards: cardItems,
+                    backingInput,
+                    isAnswered: false,
+                    prompt
+                };
+                isdBlock.isAnswered = isBlockAnswered(isdBlock);
+                blocks.push(isdBlock);
             }
         }
 
@@ -6603,6 +6687,126 @@
         return /\b(leave\s+(?:this|the)\s+(?:question|box|field|item)\s+blank|do\s+not\s+(?:answer|select|fill|enter)\s+this\s+(?:question|box|field|item)|skip\s+this\s+question)\b/i.test(prompt);
     }
 
+    async function simulateMouseDragToTarget(sourceEl, targetEl) {
+        if (!sourceEl || !targetEl || abortRequested) return;
+        try { sourceEl.scrollIntoView({ behavior: 'auto', block: 'center' }); } catch (e) {}
+        await abortableSleep(90);
+        if (abortRequested) return;
+
+        const sr = sourceEl.getBoundingClientRect();
+        const tr = targetEl.getBoundingClientRect();
+        const startX = sr.left + sr.width / 2;
+        const startY = sr.top + sr.height / 2;
+        // Aim for lower-middle of the pile box (below the 44px title header)
+        const endX = tr.left + tr.width / 2;
+        const endY = tr.top + Math.min(tr.height - 24, Math.max(60, tr.height * 0.55));
+        const view = sourceEl.ownerDocument?.defaultView || window;
+
+        const fireMouse = (el, type, x, y, buttons) => {
+            try {
+                el.dispatchEvent(new MouseEvent(type, {
+                    view,
+                    bubbles: true,
+                    cancelable: true,
+                    clientX: x,
+                    clientY: y,
+                    screenX: x,
+                    screenY: y,
+                    button: 0,
+                    buttons
+                }));
+            } catch (e) {}
+        };
+
+        fireMouse(sourceEl, 'mouseover', startX, startY, 0);
+        fireMouse(sourceEl, 'mousedown', startX, startY, 1);
+        await abortableSleep(50);
+        const steps = 8;
+        for (let s = 1; s <= steps; s++) {
+            if (abortRequested) return;
+            const frac = s / steps;
+            const cx = startX + (endX - startX) * frac;
+            const cy = startY + (endY - startY) * frac;
+            fireMouse(document, 'mousemove', cx, cy, 1);
+            await abortableSleep(28);
+        }
+        fireMouse(targetEl, 'mousemove', endX, endY, 1);
+        await abortableSleep(45);
+        fireMouse(sourceEl, 'mouseup', endX, endY, 0);
+        fireMouse(document, 'mouseup', endX, endY, 0);
+    }
+
+    async function solveIsdCardSort(block, fullPrompt) {
+        if (abortRequested) return;
+        const piles = block.piles || [];
+        const cards = block.cards || [];
+        if (piles.length < 2 || cards.length < 1) return;
+
+        const pileList = piles.map((p, i) => `[${i}] ${p.text}`).join('\n');
+        const cardList = cards.map((c, i) => `[${i}] ${c.text}`).join('\n');
+        const userContent = `Question: ${fullPrompt}\n\nPiles (note: pile [0] accepts at most 1 card):\n${pileList}\n\nCards to sort:\n${cardList}`;
+        const systemInstruction = `${buildConsistencySystemPrefix()}You are an authentic adult survey participant sorting ${cards.length} cards into piles.
+RULES:
+1. Assign each card to one 0-based pile index (0..${piles.length - 1}).
+2. Assign AT MOST ONE card to pile 0 ("most preferred").
+3. Stay consistent with your persona and prior answers.
+4. Output strictly JSON: {"piles": [<pileIdxForCard0>, <pileIdxForCard1>, ...]}`;
+
+        updateHUD(`Sorting ${cards.length} cards...`, 'working');
+        let assignments = [];
+        try {
+            const res = await callGeminiJSON(userContent, systemInstruction, Math.max(80, cards.length * 14 + 40));
+            const arr = Array.isArray(res?.piles) ? res.piles : Object.values(res || {});
+            assignments = arr.map(v => parseInt(v, 10));
+        } catch (err) {
+            if (abortRequested) return;
+            console.warn('[Gemini Typer] ISD CardSort fallback:', err.message);
+        }
+
+        // Normalize assignments & enforce max 1 card on pile 0
+        let pile0Used = false;
+        const finalPiles = cards.map((_, i) => {
+            let pIdx = (!isNaN(assignments[i]) && assignments[i] >= 0 && assignments[i] < piles.length)
+                ? assignments[i]
+                : Math.min(i, piles.length - 1);
+            if (pIdx === 0) {
+                if (pile0Used) pIdx = Math.min(1, piles.length - 1);
+                else pile0Used = true;
+            }
+            return pIdx;
+        });
+
+        const summary = [];
+        for (let i = 0; i < cards.length; i++) {
+            if (abortRequested) return;
+            const card = cards[i];
+            let pIdx = finalPiles[i];
+            if (!isElementVisible(card.el)) continue;
+            const targetPile = piles[pIdx];
+            await simulateMouseDragToTarget(card.el, targetPile.el);
+            await abortableSleep(320);
+            if (abortRequested) return;
+
+            // Dismiss any plugin alert dialog (e.g. "You can rate maximum 1 card over this pile.") and retry on pile 1
+            const okBtn = Array.from(document.querySelectorAll('button, input[type="button"], .ui-dialog-buttonpane button'))
+                .find(b => isElementVisible(b) && !isHudElement(b) && /^ok$/i.test((b.innerText || b.value || '').trim()));
+            if (okBtn) {
+                await triggerNativeClick(okBtn, null, null);
+                await abortableSleep(220);
+                pIdx = (pIdx + 1) % piles.length;
+                await simulateMouseDragToTarget(card.el, piles[pIdx].el);
+                await abortableSleep(320);
+            }
+            summary.push(`${card.text} -> ${piles[pIdx].text}`);
+        }
+
+        touchedElements.add(block.element);
+        if (!abortRequested && summary.length > 0) {
+            recordSessionAnswer(block.prompt || fullPrompt, summary.slice(0, 4).join(' | '));
+            updateHUD(`Sorted ${summary.length} cards`, 'active', 2400);
+        }
+    }
+
     async function solveRankSort(block, fullPrompt) {
         if (abortRequested) return;
         const alreadyDropped = block.cards.filter(c => c.classList.contains('sq-ranksort-card-dropped')).length;
@@ -6764,6 +6968,8 @@ RULES:
 
         if (block.type === 'matrix_grid') {
             await solveMatrixGrid(block, fullPrompt);
+        } else if (block.type === 'isd_card_sort') {
+            await solveIsdCardSort(block, fullPrompt);
         } else if (block.type === 'rank_sort') {
             await solveRankSort(block, fullPrompt);
         } else if (block.type === 'card_rating') {
