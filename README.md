@@ -1,8 +1,7 @@
-# Universal Survey Solver (Gemini)
+# Universal Survey Solver
 
 A Tampermonkey userscript that fills out web surveys using Google's Gemini API. It puts a small floating bar on survey pages, comes with a setup dashboard, and has an optional Auto-Farm mode that answers questions and clicks Next for you.
-
-THIS IS A WORK IN PROGRESS. EXPECT RAPID UPDATES AND CHANGES.
+[![Made by Human](https://madebyhuman.iamjarl.com/badges/made-white.svg)](https://madebyhuman.iamjarl.com)
 
 ## Install
 
@@ -23,7 +22,7 @@ THIS IS A WORK IN PROGRESS. EXPECT RAPID UPDATES AND CHANGES.
 In the dashboard under **Saved Profile**, you can save a date of birth, ZIP code, city/state, job, income, and other basic details (or click **Fill Sample** to use a made-up persona). The script also remembers recent answers during a survey so it doesn't contradict itself and get screened out.
 
 ### 3. Start on a survey site
-You can test it on the Practice Demo Survey linked in the dashboard, or jump straight into [gain.gg/surveys](https://gain.gg/surveys). Open a survey, wait for the page to load, and use the bottom-right bar or shortcuts below.
+The dashboard provides a demo survey, or you can use our recommended website [gain.gg/surveys](https://gain.gg/surveys). Open a survey, wait for the page to load, and use the bottom-right bar or shortcuts below.
 
 ## Controls & Shortcuts
 
@@ -52,13 +51,9 @@ Drag the bar anywhere on the screen using the left handle, or click `âˆ’` to
 
 ## Auto-Farm & True Auto Mode
 
-Auto-Farm (`Alt + F`) loops `Solve â†’ wait â†’ Next` and stays on across page reloads and redirects inside the active tab. If you switch to another browser tab, it pauses automatically so multiple tabs don't fight each other (switching to another app like Discord leaves it running).
-
 Extra options in the dashboard:
 - **True Auto Mode (off by default):** When a survey finishes or screens you out, it closes extra survey tabs and returns to `gain.gg/surveys` to pick the next survey automatically.
 - **Pause on CAPTCHA (on by default):** Pauses on active CAPTCHAs, flashes the tab title, sends a browser notification, and resumes automatically once you solve it. If True Auto is on and you turn this off, it closes the CAPTCHA tab and goes back to `gain.gg/surveys`. Passive reCAPTCHA v3 corner badges are ignored either way.
-- **Stuck pages & rate limits:** Stops if a page stays stuck after retries, and stops across tabs if every model hits a rate limit.
-- **Pacing:** Uses randomized delays plus occasional 2â€“3 second pauses to avoid speeder flags.
 
 ## Models, Rate Limits & Speed
 
