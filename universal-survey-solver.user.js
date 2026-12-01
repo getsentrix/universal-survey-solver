@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.93
+// @version      1.1.94
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -110,7 +110,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.93';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.94';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -8764,8 +8764,8 @@ Output strictly a JSON object formatted as: {"counts": [count0, count1, count2]}
         }
     }
 
-    const MODEL_RPM_COOLDOWN_MS = 20000;
-    const MODEL_DAILY_COOLDOWN_MS = 2 * 60 * 60 * 1000;
+    const MODEL_RPM_COOLDOWN_MS = 22000;
+    const MODEL_DAILY_COOLDOWN_MS = 4 * 60 * 60 * 1000;
 
     function readModelCooldowns() {
         try {
@@ -8784,24 +8784,65 @@ Output strictly a JSON object formatted as: {"counts": [count0, count1, count2]}
         }
     }
 
-    function markModelRateLimited(modelName, errMsg = '') {
+    function parseRateLimitDetails(res, parsedData = null) {
+        const out = { msg: `HTTP ${res?.status || 429} rate limit`, isDaily: false, retryDelayMs: 0 };
+        let data = parsedData;
+        if (!data && res?.responseText) {
+            try { data = JSON.parse(res.responseText); } catch (e) {}
+        }
+        const errObj = data?.error || null;
+        const msg = String(errObj?.message || res?.statusText || out.msg);
+        out.msg = msg;
+
+        const detailStrings = [msg];
+        const details = Array.isArray(errObj?.details) ? errObj.details : [];
+        for (const d of details) {
+            if (!d || typeof d !== 'object') continue;
+            if (typeof d.retryDelay === 'string') {
+                const secM = d.retryDelay.match(/([\d.]+)\s*s/i);
+                if (secM) out.retryDelayMs = Math.max(out.retryDelayMs, Math.ceil(parseFloat(secM[1]) * 1000));
+            }
+            if (Array.isArray(d.violations)) {
+                for (const v of d.violations) {
+                    if (v?.quotaId) detailStrings.push(String(v.quotaId));
+                    if (v?.quotaMetric) detailStrings.push(String(v.quotaMetric));
+                    if (v?.description) detailStrings.push(String(v.description));
+                }
+            }
+        }
+        if (!out.retryDelayMs) {
+            const msgRetryM = msg.match(/retry\s+in\s+([\d.]+)\s*(ms|s|sec|seconds?)/i);
+            if (msgRetryM) {
+                const val = parseFloat(msgRetryM[1]);
+                out.retryDelayMs = /^ms$/i.test(msgRetryM[2]) ? Math.ceil(val) : Math.ceil(val * 1000);
+            }
+        }
+        const combined = detailStrings.join(' | ');
+        out.isDaily = /(?:PerDay|RequestsPerDay|per\s*day|daily\s*(?:limit|quota)|rpd\b)/i.test(combined) &&
+            !/(?:PerMinute|RequestsPerMinute|TokensPer.*Minute|per\s*minute|rpm\b|tpm\b)/i.test(combined);
+        return out;
+    }
+
+    function markModelRateLimited(modelName, rlInfo = null) {
         try {
             const map = readModelCooldowns();
             const now = Date.now();
             const prev = map[modelName] || { until: 0, daily: false, hits: 0 };
-            const isDailyHint = /\b(per\s*day|daily|rpd|requests?\s*per\s*day|GenerateRequestsPerDay|PerDayPerProject)\b/i.test(String(errMsg || ''));
-            const isLowDailyModel = /flash-lite/i.test(modelName) && (prev.hits || 0) >= 1;
-            const isDaily = isDailyHint || isLowDailyModel;
+            const isDaily = Boolean(rlInfo?.isDaily);
+            const rawRetry = Number(rlInfo?.retryDelayMs) || 0;
+            const rpmDelay = rawRetry > 0
+                ? Math.max(8000, Math.min(65000, rawRetry + 1500))
+                : MODEL_RPM_COOLDOWN_MS;
             map[modelName] = {
-                until: now + (isDaily ? MODEL_DAILY_COOLDOWN_MS : MODEL_RPM_COOLDOWN_MS),
+                until: now + (isDaily ? MODEL_DAILY_COOLDOWN_MS : rpmDelay),
                 daily: isDaily,
                 hits: (prev.hits || 0) + 1,
                 ts: now
             };
             gmSet(GM_KEY_MODEL_COOLDOWNS, JSON.stringify(map));
-            return isDaily;
+            return { isDaily, delayMs: isDaily ? MODEL_DAILY_COOLDOWN_MS : rpmDelay };
         } catch (e) {
-            return false;
+            return { isDaily: false, delayMs: MODEL_RPM_COOLDOWN_MS };
         }
     }
 
@@ -8815,21 +8856,60 @@ Output strictly a JSON object formatted as: {"counts": [count0, count1, count2]}
         } catch (e) {}
     }
 
-    function sendGeminiRequestWithRetry(body, retriesPerModel = 1, didRateLimitBackoff = false) {
+    function sendGeminiRequestWithRetry(body, retriesPerModel = 1, rateLimitBackoffCount = 0) {
         const allModels = [MODEL_NAME, ...FALLBACK_MODELS.filter(m => m && m !== MODEL_NAME)];
         const cooldowns = readModelCooldowns();
         const nowTs = Date.now();
-        // Never queue daily-exhausted models (e.g. gemini-3.5-flash-lite at 500/500 RPD) while other models are available
+        // Exclude confirmed daily-exhausted models (e.g. gemini-3.5-flash-lite at 500/500 RPD) while other models still have daily quota
         const nonDailyModels = allModels.filter(m => !(cooldowns[m]?.daily && cooldowns[m].until > nowTs));
         const activePool = nonDailyModels.length > 0 ? nonDailyModels : allModels;
         const readyModels = activePool.filter(m => (cooldowns[m]?.until || 0) <= nowTs);
         const coolingModels = activePool.filter(m => (cooldowns[m]?.until || 0) > nowTs)
             .sort((a, b) => (cooldowns[a]?.until || 0) - (cooldowns[b]?.until || 0));
-        const modelQueue = readyModels.length > 0 ? [...readyModels, ...coolingModels] : activePool;
+        // Only try models that aren't currently cooling; if ALL non-daily models are cooling, we'll wait out the shortest RPM/TPM cooldown first
+        const modelQueue = readyModels.length > 0 ? readyModels : coolingModels;
 
         return new Promise((resolve, reject) => {
             const rateLimitedThisCall = new Set();
-            const dailyExhaustedThisCall = new Set();
+
+            const waitAndRetryForMinuteQuota = async (errMsg) => {
+                const liveCooldowns = readModelCooldowns();
+                const now = Date.now();
+                const allModelsDailyExhausted = allModels.every(m => liveCooldowns[m]?.daily && liveCooldowns[m].until > now);
+                if (allModelsDailyExhausted) {
+                    triggerGlobalApiLimitStop(errMsg);
+                    reject(new Error(errMsg));
+                    return;
+                }
+                if (rateLimitBackoffCount >= 3) {
+                    reject(new Error(errMsg));
+                    return;
+                }
+                const liveNonDaily = allModels.filter(m => !(liveCooldowns[m]?.daily && liveCooldowns[m].until > now));
+                const earliestUntil = liveNonDaily.reduce((minTs, m) => {
+                    const u = liveCooldowns[m]?.until || (now + 15000);
+                    return Math.min(minTs, u);
+                }, now + 62000);
+                const totalWaitMs = Math.max(8000, Math.min(62000, (earliestUntil - now) + 1200));
+                const waitEnd = Date.now() + totalWaitMs;
+                while (!abortRequested && Date.now() < waitEnd) {
+                    const remSec = Math.max(1, Math.ceil((waitEnd - Date.now()) / 1000));
+                    updateHUD(`TPM cooldown (${remSec}s)...`, 'working');
+                    if (autoFarmActive) {
+                        heartbeatActiveTabLock(isOfferWallPage() ? 'offerwall' : 'survey');
+                        stampAutoFarmHandoff();
+                    }
+                    await abortableSleep(Math.min(1000, waitEnd - Date.now()));
+                }
+                if (abortRequested) return reject(new Error('Aborted'));
+                sendGeminiRequestWithRetry(body, retriesPerModel, rateLimitBackoffCount + 1).then(resolve, reject);
+            };
+
+            // If every non-daily model is already in a short RPM/TPM cooldown, wait cleanly before sending a doomed request
+            if (readyModels.length === 0 && nonDailyModels.length > 0 && rateLimitBackoffCount < 3) {
+                waitAndRetryForMinuteQuota('Per-minute RPM/TPM cooldown');
+                return;
+            }
 
             const tryModel = (modelIdx, remainingRetries) => {
                 if (abortRequested) {
@@ -8846,11 +8926,10 @@ Output strictly a JSON object formatted as: {"counts": [count0, count1, count2]}
                 const payload = buildPayloadForModel(body, currentModel);
 
                 let reqHandle = null;
-                const handleTransientFailure = async (errMsg, isRateLimit = false) => {
+                const handleTransientFailure = async (errMsg, isRateLimit = false, rlInfo = null) => {
                     if (isRateLimit) {
                         rateLimitedThisCall.add(currentModel);
-                        const markedDaily = markModelRateLimited(currentModel, errMsg);
-                        if (markedDaily) dailyExhaustedThisCall.add(currentModel);
+                        markModelRateLimited(currentModel, rlInfo);
                     }
                     if (abortRequested) return reject(new Error('Aborted'));
                     if (!isRateLimit && remainingRetries > 0) {
@@ -8866,21 +8945,9 @@ Output strictly a JSON object formatted as: {"counts": [count0, count1, count2]}
                         return;
                     }
 
-                    // If we hit a brief 1-minute RPM/TPM burst (and not every model is daily-exhausted), wait 12s and retry once
-                    const liveCooldowns = readModelCooldowns();
-                    const allModelsDailyExhausted = allModels.every(m => liveCooldowns[m]?.daily && liveCooldowns[m].until > Date.now());
-                    if (rateLimitedThisCall.size > 0 && !allModelsDailyExhausted && !didRateLimitBackoff) {
-                        updateHUD('Rate limit: waiting 12s...', 'working');
-                        await abortableSleep(12000);
-                        if (abortRequested) return reject(new Error('Aborted'));
-                        sendGeminiRequestWithRetry(body, retriesPerModel, true).then(resolve, reject);
+                    if (rateLimitedThisCall.size > 0) {
+                        await waitAndRetryForMinuteQuota(errMsg);
                         return;
-                    }
-
-                    // Only trigger a global hard stop if EVERY model in the pool is rate-limited / daily-exhausted
-                    const allActiveRateLimited = allModels.every(m => rateLimitedThisCall.has(m) || (liveCooldowns[m]?.until || 0) > Date.now());
-                    if (rateLimitedThisCall.size > 0 && (allModelsDailyExhausted || allActiveRateLimited)) {
-                        triggerGlobalApiLimitStop(errMsg);
                     }
                     reject(new Error(errMsg));
                 };
@@ -8900,7 +8967,8 @@ Output strictly a JSON object formatted as: {"counts": [count0, count1, count2]}
                         if (abortRequested) return reject(new Error('Aborted'));
 
                         if (res.status === 429) {
-                            await handleTransientFailure(`HTTP 429 rate limit (${currentModel})`, true);
+                            const rlInfo = parseRateLimitDetails(res);
+                            await handleTransientFailure(`${rlInfo.msg} (${currentModel})`, true, rlInfo);
                             return;
                         }
                         if (res.status >= 500) {
@@ -8920,7 +8988,8 @@ Output strictly a JSON object formatted as: {"counts": [count0, count1, count2]}
                             const msg = data.error.message || `API Error (${res.status})`;
                             const errStatus = data.error.status || '';
                             if (isApiRateLimitError(res.status, msg, errStatus)) {
-                                await handleTransientFailure(msg, true);
+                                const rlInfo = parseRateLimitDetails(res, data);
+                                await handleTransientFailure(`${msg} (${currentModel})`, true, rlInfo);
                                 return;
                             }
                             if (/overloaded|unavailable|high demand/i.test(msg)) {
