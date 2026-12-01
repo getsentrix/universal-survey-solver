@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.86
+// @version      1.1.87
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -81,7 +81,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.86';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.87';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -5715,13 +5715,20 @@
         for (const [, groupRadios] of nameGroups.entries()) {
             const unhandled = groupRadios.filter(r => !handledInputs.has(r));
             if (unhandled.length >= 2) {
+                const rowHeader = extractMatrixRowPrompt(unhandled[0]);
+                const normRowHdr = rowHeader ? rowHeader.toLowerCase() : '';
                 const choices = unhandled.map(inp => {
                     handledInputs.add(inp);
                     const label = findLabelForInput(inp);
-                    const text = cleanOptionText(getLabelForInput(inp, label) || inp.value || '');
+                    const colHeader = rowHeader ? cleanOptionText(getMatrixColumnHeaderForCell(inp)) : '';
+                    let rawText = cleanOptionText(getLabelForInput(inp, label) || inp.value || '');
+                    // Alchemer/SurveyGizmo screenreader labels prefix every cell with "Row Text: Col"; prefer clean table column header
+                    if (colHeader && (!rawText || (normRowHdr && rawText.toLowerCase().startsWith(normRowHdr)))) {
+                        rawText = colHeader;
+                    }
                     const target = label || inp.closest('.cm-response-container, td, li, [class*="choice" i], [class*="option" i], [class*="Selection" i], [class*="item" i]') || inp.parentElement || inp;
                     return {
-                        text,
+                        text: rawText,
                         target,
                         label,
                         input: inp,
@@ -5731,7 +5738,6 @@
 
                 if (choices.length >= 2) {
                     const isAnswered = choices.some(c => c.isChecked);
-                    const rowHeader = extractMatrixRowPrompt(choices[0].input);
                     const matrixContainer = choices[0].input.closest('table, [class*="matrix" i], [class*="grid" i], fieldset');
                     const distinctTexts = new Set(choices.map(c => c.text.toLowerCase())).size;
 
@@ -5770,10 +5776,16 @@
                     const isAnswered = rows.every(r => r.isAnswered);
                     const anchor = container.tagName === 'TABLE' ? container : rows[0].element;
                     const prompt = extractPromptAboveGroup(anchor, allVisibleInputs) || 'Rate each statement below.';
+                    const qFieldset = container.closest?.('fieldset, .sg-question, .question, .QuestionOuter, .cf-question') || container;
+                    const containerCls = `${typeof container.className === 'string' ? container.className : ''} ${typeof qFieldset?.className === 'string' ? qFieldset.className : ''}`;
+                    const hasOnePerColClass = /\b(onePerColumn|one[-_]?per[-_]?col(?:umn)?|unique[-_]?col(?:umn)?|rank[-_]?grid)\b/i.test(containerCls);
+                    const hasRankPrompt = rows.length <= columns.length &&
+                        /\b(rank\s+(?:each|the|these|all)|one\s+(?:answer|choice|response|selection)?\s*per\s+column|each\s+rank\s+(?:only\s+)?once|no\s+ties|most\s+important\s+and\s+['"‘’]?\d+['"‘’]?\s+is\s+least\s+important)\b/i.test(prompt);
                     blocks.push({
                         type: 'matrix_grid',
                         rows,
                         columns,
+                        onePerColumn: hasOnePerColClass || hasRankPrompt,
                         isAnswered,
                         prompt,
                         element: rows[0].element
@@ -7516,6 +7528,15 @@ Return the exact best option text for your persona.`;
                 await abortableSleep(pickRangeDelay(SPD.betweenClicks));
             };
 
+            const onePerCol = Boolean(block.onePerColumn);
+            const usedCols = new Set();
+            if (onePerCol) {
+                for (const r of block.rows) {
+                    const checkedIdx = r.choices.findIndex(c => c.input ? c.input.checked : isChoiceMarkedSelected(c, r.rowHeader || block.prompt));
+                    if (checkedIdx !== -1) usedCols.add(checkedIdx);
+                }
+            }
+
             const pendingRows = block.rows.filter(r => !isRowDone(r));
             if (pendingRows.length === 0) return;
 
@@ -7523,6 +7544,7 @@ Return the exact best option text for your persona.`;
             for (const row of pendingRows) {
                 const trapIdx = detectTrapDirective(row.rowHeader, row.choices);
                 if (trapIdx !== -1) {
+                    if (onePerCol) usedCols.add(trapIdx);
                     await clickRowChoice(row, row.choices[trapIdx]);
                 } else {
                     llmRows.push(row);
@@ -7534,12 +7556,15 @@ Return the exact best option text for your persona.`;
                 return;
             }
 
-            updateHUD(`Solving ${llmRows.length}-row grid...`, 'working');
+            updateHUD(onePerCol ? `Ranking ${llmRows.length} rows...` : `Solving ${llmRows.length}-row grid...`, 'working');
             const colList = block.columns.map((c, i) => `${i}:${c.slice(0, 45)}`).join(' | ');
             const rowList = llmRows.map((r, i) => `${i}:${r.rowHeader.slice(0, 120)}`).join('\n');
 
             const userContent = `Q: ${fullPrompt.slice(0, 300)}\nCols: ${colList}\nRows:\n${rowList}`;
-            const systemInstruction = `${buildConsistencySystemPrefix()}Pick 1 col idx (0..${block.columns.length - 1}) per row (${llmRows.length} rows). Obey any row trap instructions. Vary ratings naturally (no straight-lining). JSON only: {"selections":[...]}`;
+            const uniqueRule = onePerCol
+                ? `ONE-PER-COLUMN RANKING: assign a UNIQUE col idx to every row (no duplicate column indices allowed${usedCols.size ? `; already used: ${Array.from(usedCols).join(',')}` : ''}). `
+                : 'Vary ratings naturally (no straight-lining). ';
+            const systemInstruction = `${buildConsistencySystemPrefix()}Pick 1 col idx (0..${block.columns.length - 1}) per row (${llmRows.length} rows). Obey any row trap instructions. ${uniqueRule}JSON only: {"selections":[...]}`;
 
             const maxTokens = Math.max(120, llmRows.length * 8 + 40);
             const res = await callGeminiJSON(userContent, systemInstruction, maxTokens);
@@ -7551,7 +7576,14 @@ Return the exact best option text for your persona.`;
                 const row = llmRows[i];
                 let colIdx = parseInt(selections[i], 10);
                 if (isNaN(colIdx) || colIdx < 0 || colIdx >= row.choices.length) {
-                    colIdx = Math.min(row.choices.length - 1, Math.max(0, Math.floor(row.choices.length * 0.7)));
+                    colIdx = onePerCol ? 0 : Math.min(row.choices.length - 1, Math.max(0, Math.floor(row.choices.length * 0.7)));
+                }
+                if (onePerCol) {
+                    if (usedCols.has(colIdx)) {
+                        const freeIdx = row.choices.findIndex((_, idx) => !usedCols.has(idx));
+                        if (freeIdx !== -1) colIdx = freeIdx;
+                    }
+                    usedCols.add(colIdx);
                 }
                 const chosen = row.choices[colIdx];
                 if (chosen) {
