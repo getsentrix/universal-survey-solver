@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.90
+// @version      1.1.91
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -110,7 +110,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.90';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.91';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -4782,7 +4782,7 @@
             return Boolean(b.element?.checked);
         }
         if (b.type === 'choices') {
-            if (!b.choices.some(c => (c.input && c.input.checked) || isChoiceMarkedSelected(c, b.prompt))) return false;
+            if (!b.choices.some(c => (c.input && c.input.checked) || (c.backingInput && c.backingInput.checked) || isChoiceMarkedSelected(c, b.prompt))) return false;
             const errProbe = b.choices[0]?.input || b.element;
             return !(getFieldValidationErrorText(errProbe) && (validationRetryCounts.get(b.element) || 0) < 1);
         }
@@ -6279,6 +6279,68 @@
                     prompt,
                     element: choices[0].target,
                     detectionSource: 'qarts_rowpicker'
+                });
+            }
+        }
+
+        // D5. Clickable Image-Card Galleries (e.g. VoiceFive / Confirmit #phoneCanvas with 1,000+ phone cards & hidden backing radios)
+        const phoneCanvases = queryAllInRoots(roots, '#phoneCanvas')
+            .filter(el => isElementVisible(el) && !isHudElement(el) && !handledCardElements.has(el));
+        for (const pc of phoneCanvases) {
+            const lis = Array.from(pc.querySelectorAll('ul > li')).filter(li => isElementVisible(li) && !handledCardElements.has(li));
+            if (lis.length < 2) continue;
+
+            const qWrap = pc.closest('.question, form') || pc.parentElement;
+            const backingRadios = Array.from(qWrap?.querySelectorAll('input[type="radio"]') || []);
+            const radioBySuffix = new Map();
+            for (const r of backingRadios) {
+                handledInputs.add(r);
+                if (r.value) radioBySuffix.set(String(r.value), r);
+            }
+            qWrap?.querySelectorAll('input.qiothertext, input[id$="_other"]').forEach(inp => handledInputs.add(inp));
+            handledCardElements.add(pc);
+
+            let prompt = '';
+            const qTextEl = qWrap?.querySelector('.qtext, [id$="_text"]');
+            if (qTextEl) {
+                const clone = qTextEl.cloneNode(true);
+                clone.querySelectorAll('script, style, link, #greenCheck').forEach(n => n.remove());
+                prompt = cleanOptionText(clone.textContent || '');
+            }
+            if (!prompt) {
+                prompt = extractPromptAboveGroup(pc, allVisibleInputs) || 'Select the matching image below.';
+            }
+
+            const choices = [];
+            for (const li of lis) {
+                handledCardElements.add(li);
+                const nickEl = li.querySelector('#nickname, [id="nickname"]');
+                const text = cleanOptionText(nickEl ? nickEl.textContent : li.innerText);
+                if (!text) continue;
+                const imgId = li.querySelector('img[id]')?.getAttribute('id') || '';
+                const backingInput = imgId ? (radioBySuffix.get(imgId) || null) : null;
+                const hasGreenCheck = Boolean(li.querySelector('#greenCheck') && isElementVisible(li.querySelector('#greenCheck')));
+                choices.push({
+                    text,
+                    target: li,
+                    wrapper: li,
+                    label: null,
+                    input: null,
+                    backingInput,
+                    isChecked: Boolean((backingInput && backingInput.checked) || hasGreenCheck)
+                });
+            }
+
+            if (choices.length >= 2) {
+                const anyRadioChecked = backingRadios.some(r => r.checked);
+                const isAnswered = anyRadioChecked || choices.some(c => c.isChecked);
+                blocks.push({
+                    type: 'choices',
+                    choices,
+                    isAnswered,
+                    prompt,
+                    element: pc,
+                    detectionSource: 'phone_canvas'
                 });
             }
         }
@@ -9384,11 +9446,75 @@ RULES:
         }
     }
 
+    function matchLargeChoiceByText(choices, rawTarget) {
+        if (!choices || choices.length === 0 || !rawTarget) return -1;
+        const target = String(rawTarget).trim();
+        if (!target) return -1;
+        const tLower = target.toLowerCase();
+        const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+        const tNorm = norm(target);
+        const tCompact = tNorm.replace(/\s+/g, '');
+
+        // 1. Exact text or normalized match
+        let idx = choices.findIndex(c => c.text.toLowerCase() === tLower);
+        if (idx !== -1) return idx;
+        idx = choices.findIndex(c => norm(c.text) === tNorm || norm(c.text).replace(/\s+/g, '') === tCompact);
+        if (idx !== -1) return idx;
+
+        // 2. Token-overlap + substring scorer (prefers exact/shorter matches like "Apple iPhone 13" over "Apple iPhone 13 Pro Max")
+        const tTokens = tNorm.split(' ').filter(Boolean);
+        let bestIdx = -1;
+        let bestScore = 0;
+        for (let i = 0; i < choices.length; i++) {
+            const cNorm = norm(choices[i].text);
+            if (!cNorm) continue;
+            const cTokens = cNorm.split(' ').filter(Boolean);
+            const cSet = new Set(cTokens);
+            let matched = 0;
+            for (const tok of tTokens) {
+                if (cSet.has(tok)) matched++;
+            }
+            if (matched === 0) continue;
+            let score = (matched / Math.max(tTokens.length, 1)) * 100 - Math.abs(cTokens.length - tTokens.length) * 4;
+            if (cNorm.includes(tNorm)) score += 25;
+            if (tNorm.includes(cNorm)) score += 15;
+            if (score > bestScore) {
+                bestScore = score;
+                bestIdx = i;
+            }
+        }
+        return bestScore >= 40 ? bestIdx : -1;
+    }
+
     function queryGeminiForChoice(prompt, choices, imagePart = null) {
         return new Promise((resolve, reject) => {
             const isMultiSelect = /select all|all that apply|which of the following|any of the following|choose all/i.test(prompt) ||
                                   (choices[0]?.input && choices[0].input.type === 'checkbox') ||
                                   (choices[0]?.target && choices[0].target.getAttribute('role') === 'checkbox');
+
+            // Large choice galleries (>80 items, e.g. 1,200+ phone models): ask Gemini for the exact name & match locally
+            if (!isMultiSelect && choices.length > 80) {
+                const sampleCount = 14;
+                const step = Math.max(1, Math.floor(choices.length / sampleCount));
+                const samples = [];
+                for (let i = 0; i < choices.length && samples.length < sampleCount; i += step) {
+                    samples.push(choices[i].text.slice(0, 60));
+                }
+                const userContent = `Q: ${String(prompt || '').slice(0, 420)}\nTotal options: ${choices.length} (examples: ${samples.join(' | ')}).\nPick one realistic, mainstream option matching your persona and prior answers.`;
+                const systemInstruction = `${buildConsistencySystemPrefix()}Return strictly JSON with the exact item name (e.g. {"value":"Apple iPhone 13"} or {"value":"Samsung Galaxy S22"}). Avoid Other/None.`;
+                callGeminiJSON(userContent, systemInstruction, 64)
+                    .then((res) => {
+                        const val = typeof res?.value === 'string' ? res.value.trim() : '';
+                        let matchedIdx = matchLargeChoiceByText(choices, val);
+                        if (matchedIdx === -1) {
+                            matchedIdx = choices.findIndex(c => /\b(iphone\s*1[2-5]|galaxy\s*s2[1-4]|pixel\s*[6-8])\b/i.test(c.text));
+                        }
+                        if (matchedIdx === -1) matchedIdx = Math.floor(choices.length * 0.15);
+                        resolve([matchedIdx]);
+                    })
+                    .catch(reject);
+                return;
+            }
 
             const choicesFormatted = choices.map((c, i) => `${i}:${c.text.slice(0, 90)}`).join('\n');
             const userContent = `Q: ${String(prompt || '').slice(0, 420)}${imagePart ? '\n[See attached image]' : ''}\nOpts:\n${choicesFormatted}`;
