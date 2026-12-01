@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.89
+// @version      1.1.90
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -74,6 +74,35 @@
         }
     }
 
+    // Bare <frameset> wrapper documents (e.g. Ipsos surveys) have no real <body>; yield to the main child <frame>
+    const isTopFramesetDoc = !isSubFrame && (
+        document.body?.tagName === 'FRAMESET' ||
+        (Boolean(document.querySelector('frameset')) && !document.querySelector('body'))
+    );
+    if (isTopFramesetDoc) {
+        return;
+    }
+
+    let isFramesetMainChild = false;
+    if (isSubFrame) {
+        try {
+            const topDoc = window.top.document;
+            if (topDoc && window.top.location.origin === location.origin) {
+                const topIsFrameset = topDoc.body?.tagName === 'FRAMESET' ||
+                    (Boolean(topDoc.querySelector('frameset')) && !topDoc.querySelector('body'));
+                if (topIsFrameset) {
+                    // Top <frameset> yielded, so this main child <frame> is the single active survey instance
+                    isFramesetMainChild = true;
+                } else {
+                    // Normal same-origin top page already pierces same-origin iframes via collectDocumentRoots()
+                    return;
+                }
+            }
+        } catch (e) {
+            // Cross-origin subframe: allowed to activate independently when it contains survey questions
+        }
+    }
+
     // open https://aistudio.google.com/api-keys and create an API key. Paste it below (or save via Setup Page / Tampermonkey menu so updates keep your key).
     const API_KEY = '';
     // Replace with the URL where you upload index.html (e.g. your GitHub Pages URL):
@@ -81,7 +110,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.89';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.90';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -2601,7 +2630,7 @@
         render();
     }
 
-    let subFrameActivated = !isSubFrame;
+    let subFrameActivated = !isSubFrame || isFramesetMainChild;
 
     if (!isSubFrame) {
         registerUserscriptMenuCommands();
@@ -2625,12 +2654,16 @@
         window.addEventListener('message', (e) => {
             if (e?.data?.__gtSurveyFrameActive && hudHost && !isProcessing && !autoFarmActive) {
                 try {
-                    if (findAllQuestionBlocksOnPage(collectDocumentRoots()).length === 0) {
+                    if (findAllQuestionBlocksOnPage([document]).length === 0) {
                         hudHost.style.display = 'none';
                     }
                 } catch (err) {}
             }
         });
+    } else if (isFramesetMainChild) {
+        if (!isHardBlockedNonSurveySite()) {
+            initHUD();
+        }
     } else {
         const tryActivateSubFrame = () => {
             if (subFrameActivated || isHardBlockedNonSurveySite()) return true;
