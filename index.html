@@ -1910,7 +1910,7 @@
           <h2 class="optional-title">AI Fallback Logs</h2>
           <span id="selfHealLogBadge" class="soft-badge is-neutral">0 saved</span>
         </div>
-        <span id="selfHealLogNote" class="optional-sub">Saved locally when AI helps a stuck page. These logs immensely help development, so please consider clicking Send Logs.</span>
+        <span id="selfHealLogNote" class="optional-sub">Saved locally when AI helps a stuck page.</span>
       </div>
       <div class="btn-group">
         <button type="button" id="downloadLogsBtn" class="btn btn-sm btn-outline" disabled>
@@ -2575,8 +2575,8 @@
         }
         clearLogsBtn.classList.toggle('is-hidden', !hasLogs);
         selfHealLogNote.textContent = hasLogs
-          ? `${cachedSelfHealLogCount} saved. Download as .txt or send a share URL.`
-          : 'Saved locally when AI helps a stuck page. These logs immensely help development, so please consider clicking Send Logs.';
+          ? `${cachedSelfHealLogCount} saved. These logs immensely help development, so please consider clicking Send Logs.`
+          : 'Saved locally when AI helps a stuck page. Can be downloaded or shared by URL.';
       }
 
       function closeSendLogsModal(restoreFocus) {
