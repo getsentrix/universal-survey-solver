@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.88
+// @version      1.1.89
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -81,7 +81,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.88';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.89';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -5723,7 +5723,7 @@
                     const colHeader = rowHeader ? cleanOptionText(getMatrixColumnHeaderForCell(inp)) : '';
                     let rawText = cleanOptionText(getLabelForInput(inp, label) || inp.value || '');
                     // Alchemer/SurveyGizmo screenreader labels prefix every cell with "Row Text: Col"; prefer clean table column header
-                    if (colHeader && (!rawText || (normRowHdr && rawText.toLowerCase().startsWith(normRowHdr)))) {
+                    if (colHeader && (!rawText || rawText === inp.value || (normRowHdr && rawText.toLowerCase().startsWith(normRowHdr)) || rawText.toLowerCase().endsWith(`: ${colHeader.toLowerCase()}`))) {
                         rawText = colHeader;
                     }
                     const target = label || inp.closest('.cm-response-container, td, li, [class*="choice" i], [class*="option" i], [class*="Selection" i], [class*="item" i]') || inp.parentElement || inp;
@@ -9583,10 +9583,16 @@ RULES:
         }
 
         const headerRows = [];
-        for (const hRow of Array.from(table.querySelectorAll('thead tr, tr'))) {
-            if (hRow === tr) break;
+        const seenRows = new Set();
+        const theadRows = Array.from(table.querySelectorAll('thead tr'));
+        const candidateRows = theadRows.length > 0 ? theadRows : Array.from(table.querySelectorAll('tr'));
+        for (const hRow of candidateRows) {
+            if (hRow === tr || seenRows.has(hRow)) break;
+            seenRows.add(hRow);
             if (window.getComputedStyle(hRow).display === 'none') continue;
             if (hRow.classList.contains('rowGroup') || hRow.querySelectorAll('th, td').length < 2) continue;
+            // Never treat a preceding data row containing form inputs as a column header row
+            if (hRow.querySelector('input:not([type="hidden"]), select, textarea, [role="radio"], [role="checkbox"]')) continue;
             headerRows.push(hRow);
         }
         // Prefer the most specific bottom-most header row above the data row (skipping broad colGroup banners first)
