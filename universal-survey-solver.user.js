@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.95
+// @version      1.1.96
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -110,7 +110,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.95';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.96';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -6035,13 +6035,15 @@
 
         // D2. Explicit ARIA Role Groups
         const ariaChoices = queryAllInRoots(roots, '[role="radio"], [role="checkbox"], [role="option"]')
-            .filter(el => isElementVisible(el) && !handledInputs.has(el) && !handledCardElements.has(el) && !el.closest('select, [role="listbox"][aria-expanded]') && !isInsideMediaPlayerChrome(el) && !isHudElement(el));
+            .filter(el => isElementVisible(el) && !handledInputs.has(el) && !handledCardElements.has(el) && !el.closest('select, [role="listbox"][aria-expanded], .fir-icon, .fir') && !isInsideMediaPlayerChrome(el) && !isHudElement(el));
 
         if (ariaChoices.length >= 2) {
             const ariaGroupMap = new Map();
             for (const el of ariaChoices) {
                 const innerInput = el.querySelector('input[type="radio"], input[type="checkbox"]');
                 if (innerInput && handledInputs.has(innerInput)) continue;
+                const siblingNative = el.closest('.clickableCell, .cell-input, .element, td, li, label')?.querySelector('input[type="radio"], input[type="checkbox"]');
+                if (siblingNative && handledInputs.has(siblingNative)) continue;
 
                 let container = el.closest('[role="radiogroup"], [role="group"], [role="listbox"], fieldset, tr');
                 if (!container) {
