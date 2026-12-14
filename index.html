@@ -6,8 +6,8 @@
   <meta name="color-scheme" content="dark light" />
   <meta name="theme-color" content="#0a0a0c" media="(prefers-color-scheme: dark)" />
   <meta name="theme-color" content="#fafaf9" media="(prefers-color-scheme: light)" />
-  <title>Universal Survey Solver — Quick Setup</title>
-  <meta name="description" content="Simple 2-step setup for Universal Survey Solver: connect your free Google Gemini API key, launch a survey, and let Auto-Farm handle the rest." />
+  <title>Universal Survey Solver — Dashboard</title>
+  <meta name="description" content="Quick controls for Universal Survey Solver: manage your Google Gemini API key, launch gain.gg/surveys, and configure optional settings." />
 
   <script>
     (function () {
@@ -17,9 +17,6 @@
         var isDark = saved ? saved === 'dark' : (prefersDark !== false);
         document.documentElement.classList.toggle('dark', isDark);
         document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
-        if (localStorage.getItem('gt_ever_had_key_v1') === '1') {
-          document.documentElement.classList.add('is-compact');
-        }
       } catch (e) {}
     })();
   </script>
@@ -596,39 +593,6 @@
       color: var(--text-muted);
     }
 
-    /* Step 1 Mini Instructions */
-    .mini-steps {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 10px;
-      margin: 0;
-      padding: 0;
-      list-style: none;
-    }
-
-    .mini-step {
-      padding: 12px 14px;
-      border-radius: 12px;
-      background-color: var(--surface-soft);
-      border: 1px solid var(--border);
-      font-size: 13px;
-      color: var(--text-muted);
-      line-height: 1.45;
-    }
-
-    .mini-step-num {
-      display: inline-block;
-      font-family: var(--font-mono);
-      font-size: 11px;
-      font-weight: 600;
-      color: var(--accent-text);
-      margin-bottom: 4px;
-    }
-
-    .mini-step strong {
-      color: var(--text);
-      font-weight: 600;
-    }
 
     .text-link {
       color: var(--accent-text);
@@ -936,99 +900,79 @@
       color: var(--text);
     }
 
-    /* Compact Mode (Returning / Already Configured Users) */
-    .compact-only {
-      display: none;
-    }
-
-    html.is-compact .compact-only {
-      display: inline-flex;
-    }
-
-    html.is-compact .first-run-only {
-      display: none !important;
-    }
-
-    html.is-compact .main {
+    /* Unified Dashboard Layout */
+    .main {
       padding: 26px 0 48px;
       gap: 14px;
     }
 
-    html.is-compact .hero {
+    .hero {
       gap: 4px;
       padding-bottom: 2px;
     }
 
-    html.is-compact .hero h1 {
+    .hero h1 {
       font-size: clamp(22px, 3.6vw, 26px);
     }
 
-    html.is-compact .hero p {
+    .hero p {
       font-size: 14px;
     }
 
-    html.is-compact .card {
+    .card {
       padding: 16px 20px;
       gap: 14px;
       border-radius: 14px;
     }
 
-    html.is-compact .card-header {
+    .card-header {
       align-items: center;
     }
 
-    html.is-compact .card h2 {
+    .card h2 {
       font-size: 16px;
     }
 
-    html.is-compact .card-subtitle {
+    .card-subtitle {
       font-size: 13px;
       margin-top: 2px;
     }
 
-    html.is-compact .toggle-card,
-    html.is-compact .optional-summary {
+    .toggle-card,
+    .optional-summary {
       padding: 16px 20px;
       border-radius: 14px;
     }
 
-    html.is-compact .optional-card {
+    .optional-card {
       border-radius: 14px;
     }
 
-    html.is-compact .optional-content {
+    .optional-content {
       padding: 16px 20px 20px;
     }
 
-    html.is-compact .collapsible-slot.is-open {
+    .collapsible-slot.is-open {
       margin-top: 14px;
     }
 
-    html.is-compact .section-divider {
+    .section-divider {
       margin-top: 4px;
     }
 
-    html.is-compact .launch-row {
+    .launch-row {
       padding: 0;
       border: 0;
       background: transparent;
       border-radius: 0;
     }
 
-    html.is-compact #step-1 {
+    #step-1 {
       gap: 0;
     }
 
     .api-key-slot {
       display: grid;
-      grid-template-rows: 1fr;
-      margin-top: 0;
-      opacity: 1;
-      visibility: visible;
-      pointer-events: auto;
-    }
-
-    html.is-compact .api-key-slot {
       grid-template-rows: 0fr;
       margin-top: 0;
       opacity: 0;
@@ -1041,7 +985,7 @@
         visibility 0s linear 280ms;
     }
 
-    html.is-compact .api-key-slot.is-open {
+    .api-key-slot.is-open {
       grid-template-rows: 1fr;
       margin-top: 14px;
       opacity: 1;
@@ -1054,12 +998,12 @@
         visibility 0s linear 0s;
     }
 
-    html.is-compact .api-key-slot .field-box {
+    .api-key-slot .field-box {
       transform: translateY(-6px) scale(0.99);
       transition: transform 280ms var(--ease);
     }
 
-    html.is-compact .api-key-slot.is-open .field-box {
+    .api-key-slot.is-open .field-box {
       transform: translateY(0) scale(1);
     }
 
@@ -1520,7 +1464,6 @@
     }
 
     @media (max-width: 640px) {
-      .mini-steps,
       .profile-grid {
         grid-template-columns: 1fr;
       }
@@ -1594,7 +1537,7 @@
     <!-- Hero -->
     <section class="hero">
       <div class="hero-heading-row">
-        <h1 id="heroHeading">Get started in 2 minutes.</h1>
+        <h1 id="heroHeading">Universal Survey Solver</h1>
         <span id="sampleAnonBadge" class="sample-anon-badge is-hidden" title="Sample persona (not your real name)" aria-label="Sample persona (not your real name)">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M3 11h18"/>
@@ -1605,28 +1548,8 @@
           </svg>
         </span>
       </div>
-      <p id="heroSubtitle">Paste a free Google Gemini key, open <strong>gain.gg/surveys</strong>, and press <strong>Auto</strong> on the floating bar.</p>
+      <p id="heroSubtitle">Quick controls for your API key, <strong>gain.gg/surveys</strong>, and optional settings.</p>
     </section>
-
-    <!-- Simple 2-Step Checklist Bar (hidden once set up) -->
-    <div id="progressCard" class="progress-card first-run-only" aria-label="Setup progress">
-      <div class="progress-steps">
-        <a href="#step-1" id="chipStep1" class="p-step">
-          <span id="dotStep1" class="p-dot">1</span>
-          <span>Add free API key</span>
-        </a>
-        <a href="#step-2" id="chipStep2" class="p-step">
-          <span id="dotStep2" class="p-dot">2</span>
-          <span>Open gain.gg/surveys</span>
-        </a>
-      </div>
-      <div class="progress-bar-group">
-        <div class="progress-track" aria-hidden="true">
-          <div id="progressFill" class="progress-fill"></div>
-        </div>
-        <span id="progressReadout" class="progress-label">0 / 2 done</span>
-      </div>
-    </div>
 
     <!-- Helpful Notice Only Shown If Userscript Isn't Detected -->
     <div id="notInstalledBanner" class="install-banner is-hidden" role="status">
@@ -1639,45 +1562,28 @@
       </a>
     </div>
 
-    <!-- STEP 1: API KEY -->
+    <!-- API KEY -->
     <section id="step-1" aria-labelledby="step-1-heading" class="card">
       <div class="card-header">
         <div class="card-title-row">
-          <span id="cardNum1" class="step-badge first-run-only">1</span>
           <div>
             <div class="optional-title-line">
-              <h2 id="step-1-heading">Connect your free Gemini API key</h2>
-              <span id="compactKeyBadge" class="soft-badge compact-only">Saved</span>
+              <h2 id="step-1-heading">Gemini API Key</h2>
+              <span id="compactKeyBadge" class="soft-badge is-neutral">Missing</span>
             </div>
-            <p id="step1Subtitle" class="card-subtitle">Google gives you a generous free key with no credit card. Your key stays private on your own browser.</p>
+            <p id="step1Subtitle" class="card-subtitle">Paste your free Google Gemini API key below to get started.</p>
           </div>
         </div>
         <div class="card-header-actions">
-          <span class="soft-badge first-run-only">Free</span>
-          <a href="https://aistudio.google.com/rate-limit?timeRange=last-1-day" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm compact-only">
+          <a href="https://aistudio.google.com/rate-limit?timeRange=last-1-day" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm">
             <span>Rate Limits</span>
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7"/><path d="M7 7h10v10"/></svg>
           </a>
-          <button type="button" id="toggleKeyEditorBtn" class="btn btn-outline btn-sm compact-only" aria-expanded="false">Edit Key</button>
+          <button type="button" id="toggleKeyEditorBtn" class="btn btn-outline btn-sm is-hidden" aria-expanded="true">Edit Key</button>
         </div>
       </div>
 
-      <ol class="mini-steps first-run-only">
-        <li class="mini-step">
-          <span class="mini-step-num">STEP 1</span><br />
-          Open <a href="https://aistudio.google.com/api-keys" target="_blank" rel="noopener noreferrer" class="text-link">Google AI Studio</a> and sign in with Google.
-        </li>
-        <li class="mini-step">
-          <span class="mini-step-num">STEP 2</span><br />
-          Click <strong>Create API key</strong> and copy the key it generates.
-        </li>
-        <li class="mini-step">
-          <span class="mini-step-num">STEP 3</span><br />
-          Paste it below and hit <strong>Save Key</strong>. You only do this once.
-        </li>
-      </ol>
-
-      <div id="apiKeyEditorSlot" class="api-key-slot" aria-hidden="true">
+      <div id="apiKeyEditorSlot" class="api-key-slot is-open" aria-hidden="false">
         <div class="collapsible-inner">
           <div id="apiKeyEditor" class="field-box">
             <div class="field-top">
@@ -1711,42 +1617,10 @@
           </div>
         </div>
       </div>
-
-      <div id="manualKeyDisclosure" class="disclosure first-run-only">
-        <button type="button" id="manualKeyToggleBtn" class="disclosure-summary" aria-expanded="false" aria-controls="manualKeySlot">
-          <span>Having trouble saving? Set it manually via Tampermonkey</span>
-          <svg class="chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
-        </button>
-        <div id="manualKeySlot" class="accordion-slot" aria-hidden="true">
-          <div class="collapsible-inner">
-            <div class="disclosure-body">
-              <div><strong>Option A (Easiest):</strong> Click the Tampermonkey extension icon on any tab → <strong>Universal Survey Solver (Gemini)</strong> → <strong>Set Gemini API Key</strong> → paste and hit OK.</div>
-              <div><strong>Option B (Inside code):</strong> Open Tampermonkey Dashboard → edit the script → paste your key inside <code>const API_KEY = '...';</code> and save.</div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div class="first-run-only" style="display: flex; align-items: center;">
-        <a href="https://aistudio.google.com/rate-limit?timeRange=last-1-day" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm">
-          <span>View Rate Limits</span>
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7"/><path d="M7 7h10v10"/></svg>
-        </a>
-      </div>
     </section>
 
-    <!-- STEP 2: OPEN RECOMMENDED SITE -->
-    <section id="step-2" aria-labelledby="step-2-heading" class="card">
-      <div class="card-header first-run-only">
-        <div class="card-title-row">
-          <span id="cardNum2" class="step-badge">2</span>
-          <div>
-            <h2 id="step-2-heading">Open recommended website</h2>
-            <p class="card-subtitle">Pick any survey, let the page load, and click <strong>Auto</strong> (or press <kbd class="kbd">Alt</kbd> + <kbd class="kbd">F</kbd>).</p>
-          </div>
-        </div>
-      </div>
-
+    <!-- LAUNCH RECOMMENDED SITE -->
+    <section id="step-2" aria-label="Recommended survey site" class="card">
       <div class="launch-row">
         <div class="launch-row-info">
           <span class="tile-tag">Recommended site</span>
@@ -2004,16 +1878,10 @@
       const clearKeyBtn = document.getElementById('clearKeyBtn');
       const keyStatusNote = document.getElementById('keyStatusNote');
 
-      const launchSiteBtn = document.getElementById('launchSiteBtn');
-      const heroSubtitle = document.getElementById('heroSubtitle');
-      const step1Heading = document.getElementById('step-1-heading');
       const step1Subtitle = document.getElementById('step1Subtitle');
       const compactKeyBadge = document.getElementById('compactKeyBadge');
       const apiKeyEditorSlot = document.getElementById('apiKeyEditorSlot');
       const toggleKeyEditorBtn = document.getElementById('toggleKeyEditorBtn');
-      const manualKeyDisclosure = document.getElementById('manualKeyDisclosure');
-      const manualKeyToggleBtn = document.getElementById('manualKeyToggleBtn');
-      const manualKeySlot = document.getElementById('manualKeySlot');
       const trueAutoToggle = document.getElementById('trueAutoToggle');
       const trueAutoStateBadge = document.getElementById('trueAutoStateBadge');
       const trueAutoNote = document.getElementById('trueAutoNote');
@@ -2073,90 +1941,38 @@
       const footerCheckUpdateBtn = document.getElementById('footerCheckUpdateBtn');
       const updateStatusText = document.getElementById('updateStatusText');
 
-      const cardNum1 = document.getElementById('cardNum1');
-      const cardNum2 = document.getElementById('cardNum2');
-      const chipStep1 = document.getElementById('chipStep1');
-      const chipStep2 = document.getElementById('chipStep2');
-      const dotStep1 = document.getElementById('dotStep1');
-      const dotStep2 = document.getElementById('dotStep2');
-      const progressReadout = document.getElementById('progressReadout');
-      const progressFill = document.getElementById('progressFill');
-
-      const CHECK_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
-      const MINI_CHECK_SVG = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
-
-      const EVER_KEY_LS = 'gt_ever_had_key_v1';
-      const EVER_PROFILE_LS = 'gt_ever_changed_profile_v1';
-
       let bridgeConnected = false;
-      let step1Done = false;
-      let step2Done = false;
+      let hasSavedKey = false;
       let savedMaskedKey = '';
       let keyEditorManualOpen = false;
-      let everHadKey = false;
-      let everChangedProfile = false;
-      try {
-        everHadKey = localStorage.getItem(EVER_KEY_LS) === '1';
-        everChangedProfile = localStorage.getItem(EVER_PROFILE_LS) === '1';
-      } catch (e) {}
 
-      function markEverHadKey() {
-        everHadKey = true;
-        try { localStorage.setItem(EVER_KEY_LS, '1'); } catch (e) {}
-      }
-
-      function markEverChangedProfile() {
-        everChangedProfile = true;
-        try { localStorage.setItem(EVER_PROFILE_LS, '1'); } catch (e) {}
-      }
-
-      function syncLayoutMode() {
-        const isCompact = step1Done || (everHadKey && everChangedProfile);
-        rootEl.classList.toggle('is-compact', isCompact);
-
-        if (isCompact) {
-          if (heroSubtitle) {
-            heroSubtitle.innerHTML = 'Quick controls for your API key, <strong>gain.gg/surveys</strong>, and optional settings.';
-          }
-          if (step1Heading) step1Heading.textContent = 'Gemini API Key';
-          if (compactKeyBadge) {
-            compactKeyBadge.textContent = step1Done ? 'Saved' : 'Missing';
-            compactKeyBadge.classList.toggle('is-neutral', !step1Done);
-          }
-          if (step1Subtitle) {
-            step1Subtitle.textContent = step1Done
-              ? (savedMaskedKey ? `Connected (${savedMaskedKey}) · stored locally` : 'Connected · stored locally in Tampermonkey')
-              : 'Paste your Gemini API key below to reconnect.';
-          }
-          // Always keep editor open if key was cleared; otherwise follow toggle state
-          const showEditor = !step1Done || keyEditorManualOpen;
-          if (apiKeyEditorSlot) {
-            apiKeyEditorSlot.classList.toggle('is-open', showEditor);
-            apiKeyEditorSlot.setAttribute('aria-hidden', String(!showEditor));
-          }
-          if (toggleKeyEditorBtn) {
-            toggleKeyEditorBtn.setAttribute('aria-expanded', String(showEditor));
-            toggleKeyEditorBtn.textContent = showEditor ? 'Done' : 'Edit Key';
-          }
-        } else {
-          if (heroSubtitle) {
-            heroSubtitle.innerHTML = 'Paste a free Google Gemini key, open <strong>gain.gg/surveys</strong>, and press <strong>Auto</strong> on the floating bar.';
-          }
-          if (step1Heading) step1Heading.textContent = 'Connect your free Gemini API key';
-          if (step1Subtitle) {
-            step1Subtitle.textContent = 'Google gives you a generous free key with no credit card. Your key stays private on your own browser.';
-          }
-          if (apiKeyEditorSlot) {
-            apiKeyEditorSlot.classList.add('is-open');
-            apiKeyEditorSlot.setAttribute('aria-hidden', 'false');
-          }
+      function syncApiKeyUI() {
+        if (compactKeyBadge) {
+          compactKeyBadge.textContent = hasSavedKey ? 'Saved' : 'Missing';
+          compactKeyBadge.classList.toggle('is-neutral', !hasSavedKey);
+        }
+        if (step1Subtitle) {
+          step1Subtitle.textContent = hasSavedKey
+            ? (savedMaskedKey ? `Connected (${savedMaskedKey}) · stored locally` : 'Connected · stored locally in Tampermonkey')
+            : 'Paste your free Google Gemini API key below to get started.';
+        }
+        // Automatically expand the key popout whenever no key is saved; otherwise follow Edit Key toggle
+        const showEditor = !hasSavedKey || keyEditorManualOpen;
+        if (apiKeyEditorSlot) {
+          apiKeyEditorSlot.classList.toggle('is-open', showEditor);
+          apiKeyEditorSlot.setAttribute('aria-hidden', String(!showEditor));
+        }
+        if (toggleKeyEditorBtn) {
+          toggleKeyEditorBtn.classList.toggle('is-hidden', !hasSavedKey);
+          toggleKeyEditorBtn.setAttribute('aria-expanded', String(showEditor));
+          toggleKeyEditorBtn.textContent = showEditor ? 'Done' : 'Edit Key';
         }
       }
 
       if (toggleKeyEditorBtn) {
         toggleKeyEditorBtn.addEventListener('click', () => {
           keyEditorManualOpen = !keyEditorManualOpen;
-          syncLayoutMode();
+          syncApiKeyUI();
           if (keyEditorManualOpen && apiKeyInput) {
             setTimeout(() => apiKeyInput.focus({ preventScroll: true }), 140);
           }
@@ -2177,18 +1993,6 @@
         profileToggleBtn.addEventListener('click', () => {
           const isOpen = profileDetails && profileDetails.classList.contains('is-open');
           setProfileOpen(!isOpen);
-        });
-      }
-
-      if (manualKeyToggleBtn) {
-        manualKeyToggleBtn.addEventListener('click', () => {
-          const next = !(manualKeyDisclosure && manualKeyDisclosure.classList.contains('is-open'));
-          if (manualKeyDisclosure) manualKeyDisclosure.classList.toggle('is-open', next);
-          manualKeyToggleBtn.setAttribute('aria-expanded', String(next));
-          if (manualKeySlot) {
-            manualKeySlot.classList.toggle('is-open', next);
-            manualKeySlot.setAttribute('aria-hidden', String(!next));
-          }
         });
       }
 
@@ -2218,23 +2022,6 @@
         try { localStorage.setItem('gt_welcome_theme', nextDark ? 'dark' : 'light'); } catch (e) {}
         syncThemeIcons();
       });
-
-      // Step Progress
-      function updateProgress() {
-        const doneCount = (step1Done ? 1 : 0) + (step2Done ? 1 : 0);
-        progressFill.style.width = `${(doneCount / 2) * 100}%`;
-        progressReadout.textContent = doneCount === 2 ? 'All set!' : `${doneCount} / 2 done`;
-
-        cardNum1.innerHTML = step1Done ? CHECK_SVG : '1';
-        cardNum1.classList.toggle('is-done', step1Done);
-        dotStep1.innerHTML = step1Done ? MINI_CHECK_SVG : '1';
-        chipStep1.classList.toggle('is-done', step1Done);
-
-        cardNum2.innerHTML = step2Done ? CHECK_SVG : '2';
-        cardNum2.classList.toggle('is-done', step2Done);
-        dotStep2.innerHTML = step2Done ? MINI_CHECK_SVG : '2';
-        chipStep2.classList.toggle('is-done', step2Done);
-      }
 
       // API Key Form
       toggleVisBtn.addEventListener('click', () => {
@@ -2271,20 +2058,14 @@
       clearKeyBtn.addEventListener('click', () => {
         if (!bridgeConnected) return;
         window.dispatchEvent(new CustomEvent('gt:clear-api-key'));
-        step1Done = false;
+        hasSavedKey = false;
         savedMaskedKey = '';
-        keyEditorManualOpen = true;
+        keyEditorManualOpen = false;
         apiKeyInput.value = '';
         apiKeyInput.placeholder = 'Paste your key here…';
         clearKeyBtn.classList.add('is-hidden');
         setKeyMessage('Saved key cleared', 'neutral');
-        updateProgress();
-        syncLayoutMode();
-      });
-
-      launchSiteBtn.addEventListener('click', () => {
-        step2Done = true;
-        updateProgress();
+        syncApiKeyUI();
       });
 
       // True Auto Toggle
@@ -2735,7 +2516,7 @@
         return parts.join(' · ');
       }
 
-      const DEFAULT_HERO_HEADING = 'Get started in 2 minutes.';
+      const DEFAULT_HERO_HEADING = 'Universal Survey Solver';
 
       function syncProfileSummary(p = readProfileForm()) {
         const exactAge = computeAgeFromDob(p.dob);
@@ -2777,7 +2558,6 @@
       try {
         const cachedProf = JSON.parse(localStorage.getItem(PROFILE_LS_KEY) || 'null');
         if (cachedProf && Object.values(cachedProf).some(Boolean)) {
-          markEverChangedProfile();
           fillProfileForm(cachedProf);
         }
       } catch (e) {}
@@ -2790,19 +2570,15 @@
 
       sampleProfileBtn.addEventListener('click', () => {
         const pick = SAMPLE_PERSONAS[Math.floor(Math.random() * SAMPLE_PERSONAS.length)];
-        markEverChangedProfile();
         fillProfileForm(pick);
         setProfileMessage('Sample filled — click Save Profile to apply', 'neutral');
-        syncLayoutMode();
       });
 
       profileForm.addEventListener('submit', (e) => {
         e.preventDefault();
         const data = readProfileForm();
         const hasAny = syncProfileSummary(data);
-        if (hasAny) markEverChangedProfile();
         try { localStorage.setItem(PROFILE_LS_KEY, JSON.stringify(data)); } catch (err) {}
-        syncLayoutMode();
         if (bridgeConnected) {
           window.dispatchEvent(new CustomEvent('gt:save-profile', { detail: { profile: data } }));
         } else {
@@ -2904,20 +2680,20 @@
         }
 
         if (detail.hasSavedKey) {
-          step1Done = true;
+          hasSavedKey = true;
           savedMaskedKey = detail.maskedKey || '';
-          markEverHadKey();
           clearKeyBtn.classList.remove('is-hidden');
           apiKeyInput.placeholder = `Saved: ${detail.maskedKey} (paste new key to replace)`;
           setKeyMessage(`Key saved (${detail.maskedKey})`, 'ok');
         } else {
-          step1Done = false;
+          hasSavedKey = false;
           savedMaskedKey = '';
           clearKeyBtn.classList.add('is-hidden');
+          apiKeyInput.placeholder = 'Paste your key here…';
+          setKeyMessage('Stored locally in Tampermonkey', 'neutral');
         }
 
         if (detail.profile && typeof detail.profile === 'object' && Object.values(detail.profile).some(Boolean)) {
-          markEverChangedProfile();
           fillProfileForm(detail.profile);
           try { localStorage.setItem(PROFILE_LS_KEY, JSON.stringify(detail.profile)); } catch (err) {}
           setProfileMessage('Synced with script', 'ok');
@@ -2933,8 +2709,7 @@
         if (typeof detail.selfHealLogCount === 'number') {
           renderSelfHealLogsUI(detail.selfHealLogCount, detail.selfHealLogText || '');
         }
-        updateProgress();
-        syncLayoutMode();
+        syncApiKeyUI();
       });
 
       window.addEventListener('gt:self-heal-logs-cleared', () => {
@@ -2964,16 +2739,14 @@
       window.addEventListener('gt:key-saved', (e) => {
         const detail = e.detail || {};
         if (detail.ok) {
-          step1Done = true;
+          hasSavedKey = true;
           savedMaskedKey = detail.maskedKey || '';
-          markEverHadKey();
           keyEditorManualOpen = false;
           apiKeyInput.value = '';
           setKeyMessage(`Key saved (${detail.maskedKey})`, 'ok');
           saveKeyBtn.textContent = 'Saved ✓';
           setTimeout(() => { saveKeyBtn.textContent = 'Save Key'; }, 1800);
-          updateProgress();
-          syncLayoutMode();
+          syncApiKeyUI();
         } else {
           setKeyMessage(detail.message || 'Invalid API key', 'err');
         }
@@ -3028,8 +2801,7 @@
         }
       }, 1400);
 
-      updateProgress();
-      syncLayoutMode();
+      syncApiKeyUI();
     })();
   </script>
 </body>
