@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.94
+// @version      1.1.95
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -110,7 +110,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.94';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.95';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -1166,6 +1166,12 @@
     function detectAyetScreenoutPage(cachedRoots = null) {
         try {
             const roots = cachedRoots || collectDocumentRoots();
+            const hasAyetLoading = queryAllInRoots(
+                roots,
+                '[class*="Loading_container"]'
+            ).some(el => isElementVisible(el));
+            if (hasAyetLoading) return false;
+
             const hasFailureStatus = queryAllInRoots(
                 roots,
                 '[class*="SurveyFailureStatus_container"], [class*="SurveyFailureStatus_"]'
@@ -2993,6 +2999,7 @@
                 '[class*="preloader" i]',
                 '[class*="loading-icon" i]',
                 '[class*="loading_icon" i]',
+                '[class*="Loading_container"]',
                 '[class*="loading-indicator" i]',
                 'img[src*="loading" i]',
                 'img[src*="spinner" i]',
@@ -10301,8 +10308,14 @@ RULES:
         if (detectBlockingCaptcha(roots, allBlocks.length > 0)) return { uncertain: false, reason: '' };
         if (detectEndOfSurveyPage(roots) || detectSurveyFailureEndPage(roots) || detectEmailOrSmsVerificationGate(roots)) return { uncertain: false, reason: '' };
         const qualifyNextBtn = findNextOrSubmitButton(roots);
-        if (allBlocks.length === 0 && qualifyNextBtn && /\byou['’]?ve\s+qualified\s+for\s+this\s+survey\b/i.test((document.body?.innerText || '').slice(0, 1500))) {
-            return { uncertain: false, reason: '' };
+        if (allBlocks.length === 0 && qualifyNextBtn) {
+            const qualifyBtnLabel = (qualifyNextBtn.innerText || qualifyNextBtn.value || '').replace(/\s+/g, ' ').trim();
+            if (
+                /\byou['’]?ve\s+qualified\s+for\s+this\s+survey\b/i.test((document.body?.innerText || '').slice(0, 1500)) ||
+                /^(?:start|begin|take|launch|enter)\s+(?:the\s+)?survey(?:\s+now)?$/i.test(qualifyBtnLabel)
+            ) {
+                return { uncertain: false, reason: '' };
+            }
         }
         if (allBlocks.length === 0 && !findNextOrSubmitButton(roots) && (findVideoGateOnPage(roots) || detectTimedNextDelayMs(roots) > 0)) {
             return { uncertain: false, reason: '' };
