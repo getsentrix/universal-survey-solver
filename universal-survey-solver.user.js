@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.96
+// @version      1.1.97
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -110,7 +110,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.96';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.97';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -4851,6 +4851,15 @@
         if (b.type === 'rank_sort') {
             return b.cards.filter(c => c.classList.contains('sq-ranksort-card-dropped')).length >= b.requiredRanks;
         }
+        if (b.type === 'sliderpoints') {
+            return b.rows.length > 0 && b.rows.every(r => {
+                const sel = r.selectEl;
+                const val = sel ? String(sel.value ?? '').trim() : '';
+                const hasSelectVal = Boolean(sel && sel.selectedIndex > 0 && val !== '' && val !== '-1');
+                const offScale = Boolean(r.sliderEl && r.sliderEl.classList.contains('Off') && r.sliderEl.classList.contains('Scale'));
+                return hasSelectVal && !offScale;
+            });
+        }
         if (b.type === 'card_rating') {
             if (b.element.getAttribute('data-atend') === 'true') return true;
             const progBars = b.element.querySelectorAll('ul.sq-cardrating-progress > li.sq-cardrating-bar');
@@ -6234,6 +6243,62 @@
             });
         }
 
+        // D3b. Decipher Sliderpoints (.sq-sliderpoints)
+        const sliderpointQuestions = queryAllInRoots(roots, '.sq-sliderpoints')
+            .filter(q => isElementVisible(q) && !isHudElement(q));
+        for (const q of sliderpointQuestions) {
+            const containers = Array.from(q.querySelectorAll('.sq-sliderpoints-container'))
+                .filter(c => isElementVisible(c) && !handledCardElements.has(c));
+            const rowNodes = containers.length > 0 ? containers : [q];
+            const rows = [];
+
+            for (const c of rowNodes) {
+                const sliderEl = c.querySelector('.ui-slider[id^="sliderpoints_"], .ui-slider');
+                const selectEl = c.querySelector('select.input.dropdown, select');
+                if (!sliderEl || !selectEl || handledInputs.has(selectEl)) continue;
+
+                const validOpts = getValidSelectChoices(selectEl).filter(o => String(o.value) !== '-1');
+                const legendItems = Array.from(c.querySelectorAll('.sliderpoints_legend .sliderpoints-legenditem'));
+                const circleItems = Array.from(c.querySelectorAll('.sliderpoints_circleLegend .fa-icon-circle'));
+                const choices = validOpts.length >= 2
+                    ? validOpts
+                    : legendItems.map((el, idx) => ({ text: cleanOptionText(el.innerText || ''), value: String(idx), index: idx + 1 }))
+                        .filter(o => o.text.length > 0);
+                if (choices.length < 2) continue;
+
+                handledInputs.add(selectEl);
+                handledCardElements.add(c);
+                handledCardElements.add(sliderEl);
+                c.querySelectorAll('input.sliderpoints_OO, input[type="checkbox"]').forEach(cb => handledInputs.add(cb));
+
+                const rowLabel = cleanOptionText(c.querySelector('.sq-sliderpoints-row-legend')?.innerText || '') || 'Item';
+                rows.push({
+                    container: c,
+                    sliderEl,
+                    selectEl,
+                    legendItems,
+                    circleItems,
+                    label: rowLabel,
+                    choices
+                });
+            }
+
+            if (rows.length > 0) {
+                const prompt = cleanOptionText(q.querySelector('.question-text')?.innerText || '') ||
+                    extractPromptAboveGroup(rows[0].sliderEl, allVisibleInputs) ||
+                    'Rate each item on the slider.';
+                const spBlock = {
+                    type: 'sliderpoints',
+                    element: rows[0].sliderEl,
+                    rows,
+                    isAnswered: false,
+                    prompt
+                };
+                spBlock.isAnswered = isBlockAnswered(spBlock);
+                blocks.push(spBlock);
+            }
+        }
+
         // D4. Decipher QARTS Rowpicker (.qartstool ._rowpicker .__flexgrid_row)
         const qartsGrids = queryAllInRoots(roots, '.qartstool ._rowpicker .__flexgrid_row, ._rowpicker .__flexgrid_row')
             .filter(g => isElementVisible(g) && !isHudElement(g));
@@ -7081,6 +7146,121 @@ RULES:
         }
     }
 
+    async function solveSliderPoints(block, fullPrompt) {
+        if (abortRequested) return;
+        const rows = block.rows || [];
+        if (rows.length === 0) return;
+
+        const scaleChoices = rows[0].choices || [];
+        const optsText = scaleChoices.map((c, i) => `[${i}] "${c.text}"`).join(', ');
+        const rowsText = rows.map((r, i) => `Row ${i + 1}: "${r.label}"`).join('\n');
+        const userContent = `Question: ${fullPrompt}\n\nScale Choices: ${optsText}\n\nItems to rate:\n${rowsText}`;
+        const systemInstruction = `${buildConsistencySystemPrefix()}You are an authentic adult survey participant rating ${rows.length} items on a scale.
+RULES:
+1. Stay consistent with your persona and prior answers; vary ratings realistically across items where appropriate.
+2. Pick one 0-based choice index [0..${scaleChoices.length - 1}] for each item in order.
+3. Output strictly JSON: {"selections": [<idx0>, <idx1>, ...]}`;
+
+        updateHUD(`Sliding ${rows.length} rating${rows.length > 1 ? 's' : ''}...`, 'working');
+        let picks = [];
+        try {
+            const res = await callGeminiJSON(userContent, systemInstruction, Math.max(80, rows.length * 16 + 40));
+            const raw = Array.isArray(res?.selections) ? res.selections : (Array.isArray(res) ? res : []);
+            picks = raw.map(v => parseInt(v, 10));
+        } catch (err) {
+            if (abortRequested) return;
+            console.warn('[Gemini Typer] SliderPoints fallback:', err.message);
+        }
+
+        const chosenSummary = [];
+        for (let i = 0; i < rows.length; i++) {
+            if (abortRequested) return;
+            const row = rows[i];
+            const choices = row.choices || [];
+            if (choices.length < 2) continue;
+
+            const midIdx = Math.min(choices.length - 1, Math.floor(choices.length / 2));
+            const pickIdx = (!isNaN(picks[i]) && picks[i] >= 0 && picks[i] < choices.length) ? picks[i] : midIdx;
+            const chosen = choices[pickIdx];
+
+            try { row.sliderEl.scrollIntoView({ behavior: 'auto', block: 'center' }); } catch (e) {}
+            await abortableSleep(60);
+            if (abortRequested) return;
+
+            const rect = row.sliderEl.getBoundingClientRect();
+            const frac = choices.length > 1 ? (pickIdx / (choices.length - 1)) : 0.5;
+            const targetX = rect.left + Math.max(2, Math.min(rect.width - 2, rect.width * frac));
+            const targetY = rect.top + rect.height / 2;
+            const view = row.sliderEl.ownerDocument?.defaultView || window;
+
+            const firePtr = (el, type, x, y, buttons) => {
+                try {
+                    el.dispatchEvent(new MouseEvent(type, {
+                        view,
+                        bubbles: true,
+                        cancelable: true,
+                        clientX: x,
+                        clientY: y,
+                        screenX: x,
+                        screenY: y,
+                        button: 0,
+                        buttons
+                    }));
+                } catch (e) {}
+            };
+
+            // Primary: click directly on the jQuery UI slider track at the target choice position
+            firePtr(row.sliderEl, 'mouseover', targetX, targetY, 0);
+            firePtr(row.sliderEl, 'mousedown', targetX, targetY, 1);
+            await abortableSleep(45);
+            firePtr(document, 'mousemove', targetX, targetY, 1);
+            await abortableSleep(35);
+            firePtr(row.sliderEl, 'mouseup', targetX, targetY, 0);
+            firePtr(document, 'mouseup', targetX, targetY, 0);
+            firePtr(row.sliderEl, 'click', targetX, targetY, 0);
+            await abortableSleep(120);
+            if (abortRequested) return;
+
+            // Secondary: if still Off Scale or select not updated, click the matching legend/circle item
+            const isSet = () => {
+                const v = String(row.selectEl?.value ?? '').trim();
+                return v !== '' && v !== '-1' && !(row.sliderEl.classList.contains('Off') && row.sliderEl.classList.contains('Scale'));
+            };
+            if (!isSet() && row.legendItems?.[pickIdx]) {
+                await triggerNativeClick(row.legendItems[pickIdx], null, null);
+                await abortableSleep(120);
+            }
+            if (!isSet() && row.circleItems?.[pickIdx]) {
+                await triggerNativeClick(row.circleItems[pickIdx], null, null);
+                await abortableSleep(120);
+            }
+
+            // Tertiary: jQuery UI slider API fallback + backing <select> sync
+            if (!isSet()) {
+                try {
+                    const pageWin = (typeof unsafeWindow !== 'undefined' && unsafeWindow) ? unsafeWindow : window;
+                    const jq = pageWin.jQuery || pageWin.$;
+                    if (jq && jq(row.sliderEl).data('ui-slider')) {
+                        const minV = Number(jq(row.sliderEl).slider('option', 'min') ?? 0);
+                        const stepV = Number(jq(row.sliderEl).slider('option', 'step') ?? 1) || 1;
+                        jq(row.sliderEl).slider('value', minV + pickIdx * stepV);
+                    }
+                } catch (e) {}
+                row.sliderEl.classList.remove('Off', 'Scale');
+                await applySelectChoice(row.selectEl, chosen);
+            }
+
+            touchedElements.add(row.sliderEl);
+            chosenSummary.push(`${row.label}: ${chosen.text}`);
+            await abortableSleep(pickRangeDelay(SPD.betweenClicks));
+        }
+
+        if (!abortRequested && chosenSummary.length > 0) {
+            recordSessionAnswer(block.prompt || fullPrompt, chosenSummary.slice(0, 4).join(' | '));
+            updateHUD(`Rated ${chosenSummary.length} slider${chosenSummary.length > 1 ? 's' : ''}`, 'active', 2400);
+        }
+    }
+
     async function solveSingleBlock(block, sharedConcept = '', rawSelection = '', roots = null) {
         if (abortRequested) return;
         const cleanShared = sharedConcept && !(block.prompt || '').includes(sharedConcept) ? sharedConcept : '';
@@ -7111,6 +7291,8 @@ RULES:
             await solveRankSort(block, fullPrompt);
         } else if (block.type === 'card_rating') {
             await solveCardRating(block, fullPrompt);
+        } else if (block.type === 'sliderpoints') {
+            await solveSliderPoints(block, fullPrompt);
         } else if (block.type === 'number_grid') {
             await solveNumberGrid(block, fullPrompt);
         } else if (block.type === 'text_list') {
