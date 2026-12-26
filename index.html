@@ -17,6 +17,17 @@
         var isDark = saved ? saved === 'dark' : (prefersDark !== false);
         document.documentElement.classList.toggle('dark', isDark);
         document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
+        var supported = ['en', 'es', 'fr', 'de', 'pt', 'ru', 'zh', 'ja'];
+        var savedLang = localStorage.getItem('gt_welcome_lang');
+        var initLang = supported.indexOf(savedLang) !== -1 ? savedLang : '';
+        if (!initLang && navigator) {
+          var langs = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || 'en'];
+          for (var i = 0; i < langs.length; i++) {
+            var base = String(langs[i] || '').toLowerCase().split('-')[0];
+            if (supported.indexOf(base) !== -1) { initLang = base; break; }
+          }
+        }
+        document.documentElement.lang = initLang || 'en';
       } catch (e) {}
     })();
   </script>
@@ -312,6 +323,112 @@
     .top-btn.is-icon {
       width: 32px;
       padding: 0;
+    }
+
+    /* Non-intrusive Language Switcher */
+    .lang-picker {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+    }
+
+    .lang-btn {
+      gap: 5px;
+      padding: 0 9px;
+    }
+
+    .lang-code {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+    }
+
+    .lang-menu {
+      position: absolute;
+      top: calc(100% + 8px);
+      right: 0;
+      z-index: 60;
+      min-width: 154px;
+      padding: 5px;
+      border-radius: 12px;
+      border: 1px solid var(--border-strong);
+      background-color: var(--surface);
+      box-shadow: var(--shadow-hud);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      transform: translateY(-4px) scale(0.98);
+      transform-origin: top right;
+      transition:
+        opacity 160ms var(--ease),
+        transform 180ms var(--ease),
+        visibility 0s linear 180ms;
+    }
+
+    .lang-menu.is-open {
+      opacity: 1;
+      visibility: visible;
+      pointer-events: auto;
+      transform: translateY(0) scale(1);
+      transition:
+        opacity 180ms var(--ease),
+        transform 200ms var(--ease),
+        visibility 0s linear 0s;
+    }
+
+    .lang-option {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 7px 10px;
+      border: 0;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--text-muted);
+      font-size: 13px;
+      font-weight: 500;
+      text-align: left;
+      cursor: pointer;
+      transition: background-color 140ms var(--ease), color 140ms var(--ease);
+    }
+
+    .lang-option:hover {
+      background-color: var(--surface-soft);
+      color: var(--text);
+    }
+
+    .lang-option.is-active {
+      background-color: var(--accent-soft);
+      color: var(--accent-text);
+      font-weight: 600;
+    }
+
+    .lang-option-meta {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .lang-option-code {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      opacity: 0.7;
+    }
+
+    .lang-option-check {
+      opacity: 0;
+      flex-shrink: 0;
+    }
+
+    .lang-option.is-active .lang-option-check {
+      opacity: 1;
     }
 
     .top-btn svg.is-spinning {
@@ -1499,7 +1616,7 @@
   </style>
 </head>
 <body>
-  <a href="#main-content" class="sr-only">Skip to setup</a>
+  <a href="#main-content" class="sr-only" data-i18n="skipToSetup">Skip to setup</a>
 
   <header class="topbar">
     <div class="wrap topbar-inner">
@@ -1513,19 +1630,27 @@
       <div class="topbar-right">
         <div id="bridgeChip" class="status-pill" role="status" aria-live="polite">
           <span class="status-dot" aria-hidden="true"></span>
-          <span id="bridgeText">Connecting…</span>
+          <span id="bridgeText" data-i18n="bridgeConnecting">Connecting…</span>
         </div>
 
-        <button type="button" id="updateActionBtn" class="top-btn is-hidden" title="Check Greasy Fork for updates">
+        <button type="button" id="updateActionBtn" class="top-btn is-hidden" title="Check Greasy Fork for updates" data-i18n-title="updatesTitle">
           <svg id="updateActionIcon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
-          <span id="updateActionLabel" class="hide-xs">Updates</span>
+          <span id="updateActionLabel" class="hide-xs" data-i18n="updatesBtn">Updates</span>
         </button>
 
         <a id="installUpdateLink" href="https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js" target="_blank" rel="noopener noreferrer" class="top-btn is-update-ready is-hidden">
-          <span id="installUpdateLabel">Update available</span>
+          <span id="installUpdateLabel" data-i18n="updateAvailable">Update available</span>
         </a>
 
-        <button type="button" id="themeToggleBtn" class="top-btn is-icon" aria-label="Toggle light or dark theme" aria-pressed="true">
+        <div class="lang-picker" id="langPicker">
+          <button type="button" id="langToggleBtn" class="top-btn lang-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="langMenu" aria-label="Change language" title="Language" data-i18n-aria="langAria" data-i18n-title="langLabel">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+            <span id="langCodeLabel" class="lang-code">EN</span>
+          </button>
+          <div id="langMenu" class="lang-menu" role="menu" aria-label="Language" data-i18n-aria="langLabel" aria-hidden="true"></div>
+        </div>
+
+        <button type="button" id="themeToggleBtn" class="top-btn is-icon" aria-label="Toggle light or dark theme" data-i18n-aria="themeAria" aria-pressed="true">
           <svg id="sunIcon" class="is-hidden" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
           <svg id="moonIcon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
         </button>
@@ -1538,7 +1663,7 @@
     <section class="hero">
       <div class="hero-heading-row">
         <h1 id="heroHeading">Universal Survey Solver</h1>
-        <span id="sampleAnonBadge" class="sample-anon-badge is-hidden" title="Sample persona (not your real name)" aria-label="Sample persona (not your real name)">
+        <span id="sampleAnonBadge" class="sample-anon-badge is-hidden" title="Sample persona (not your real name)" aria-label="Sample persona (not your real name)" data-i18n-title="sampleAnonTooltip" data-i18n-aria="sampleAnonTooltip">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M3 11h18"/>
             <path d="M6 11l1.5-5.2A2 2 0 0 1 9.4 4.5h5.2a2 2 0 0 1 1.9 1.3L18 11"/>
@@ -1548,16 +1673,16 @@
           </svg>
         </span>
       </div>
-      <p id="heroSubtitle">Quick controls for your API key, <strong>gain.gg/surveys</strong>, and optional settings.</p>
+      <p id="heroSubtitle" data-i18n-html="heroSubtitleHtml">Quick controls for your API key, <strong>gain.gg/surveys</strong>, and optional settings.</p>
     </section>
 
     <!-- Helpful Notice Only Shown If Userscript Isn't Detected -->
     <div id="notInstalledBanner" class="install-banner is-hidden" role="status">
-      <div class="install-banner-text">
+      <div class="install-banner-text" data-i18n-html="notInstalledHtml">
         <strong>Script not detected yet.</strong> Install Tampermonkey and the script first, then refresh this page to save your key in one click.
       </div>
       <a href="https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-primary">
-        <span>Install Script</span>
+        <span data-i18n="installScript">Install Script</span>
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7"/><path d="M7 7h10v10"/></svg>
       </a>
     </div>
@@ -1568,18 +1693,18 @@
         <div class="card-title-row">
           <div>
             <div class="optional-title-line">
-              <h2 id="step-1-heading">Gemini API Key</h2>
-              <span id="compactKeyBadge" class="soft-badge is-neutral">Missing</span>
+              <h2 id="step-1-heading" data-i18n="apiKeyTitle">Gemini API Key</h2>
+              <span id="compactKeyBadge" class="soft-badge is-neutral" data-i18n="keyMissing">Missing</span>
             </div>
-            <p id="step1Subtitle" class="card-subtitle">Paste your free Google Gemini API key below to get started.</p>
+            <p id="step1Subtitle" class="card-subtitle" data-i18n="step1SubMissing">Paste your free Google Gemini API key below to get started.</p>
           </div>
         </div>
         <div class="card-header-actions">
           <a href="https://aistudio.google.com/rate-limit?timeRange=last-1-day" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm">
-            <span>Rate Limits</span>
+            <span data-i18n="rateLimits">Rate Limits</span>
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7"/><path d="M7 7h10v10"/></svg>
           </a>
-          <button type="button" id="toggleKeyEditorBtn" class="btn btn-outline btn-sm is-hidden" aria-expanded="true">Edit Key</button>
+          <button type="button" id="toggleKeyEditorBtn" class="btn btn-outline btn-sm is-hidden" aria-expanded="true" data-i18n="editKey">Edit Key</button>
         </div>
       </div>
 
@@ -1587,8 +1712,8 @@
         <div class="collapsible-inner">
           <div id="apiKeyEditor" class="field-box">
             <div class="field-top">
-              <label for="apiKeyInput" class="field-label">Your Gemini API Key</label>
-              <span id="keyStatusNote" class="field-status" role="status" aria-live="polite">Stored locally in Tampermonkey</span>
+              <label for="apiKeyInput" class="field-label" data-i18n="yourApiKey">Your Gemini API Key</label>
+              <span id="keyStatusNote" class="field-status" role="status" aria-live="polite" data-i18n="keyStoredLocal">Stored locally in Tampermonkey</span>
             </div>
 
             <form id="apiKeyForm" class="key-row" novalidate>
@@ -1607,10 +1732,10 @@
                 </button>
               </div>
 
-              <button type="submit" id="saveKeyBtn" class="btn btn-accent">Save Key</button>
-              <button type="button" id="clearKeyBtn" class="btn btn-danger-outline is-hidden">Clear</button>
+              <button type="submit" id="saveKeyBtn" class="btn btn-accent" data-i18n="saveKey">Save Key</button>
+              <button type="button" id="clearKeyBtn" class="btn btn-danger-outline is-hidden" data-i18n="clear">Clear</button>
               <a href="https://aistudio.google.com/api-keys" target="_blank" rel="noopener noreferrer" class="btn btn-outline">
-                <span>Get Free Key</span>
+                <span data-i18n="getFreeKey">Get Free Key</span>
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7"/><path d="M7 7h10v10"/></svg>
               </a>
             </form>
@@ -1620,32 +1745,32 @@
     </section>
 
     <!-- LAUNCH RECOMMENDED SITE -->
-    <section id="step-2" aria-label="Recommended survey site" class="card">
+    <section id="step-2" aria-label="Recommended survey site" data-i18n-aria="recommendedSiteAria" class="card">
       <div class="launch-row">
         <div class="launch-row-info">
-          <span class="tile-tag">Recommended site</span>
+          <span class="tile-tag" data-i18n="recommendedSiteTag">Recommended site</span>
           <div class="tile-title">gain.gg/surveys</div>
-          <p class="tile-desc">Open a survey from the wall and turn on Auto-Farm.</p>
+          <p class="tile-desc" data-i18n="launchDesc">Open a survey from the wall and turn on Auto-Farm.</p>
         </div>
         <a id="launchSiteBtn" href="https://gain.gg/surveys" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm">
-          <span>Open gain.gg/surveys</span>
+          <span data-i18n="openGainBtn">Open gain.gg/surveys</span>
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7"/><path d="M7 7h10v10"/></svg>
         </a>
       </div>
     </section>
 
     <!-- OPTIONAL SETTINGS -->
-    <div class="section-divider">Optional Settings</div>
+    <div class="section-divider" data-i18n="optionalSettings">Optional Settings</div>
 
     <!-- Saved Profile -->
     <div id="step-profile" class="optional-card">
       <button type="button" id="profileToggleBtn" class="optional-summary" aria-expanded="false" aria-controls="profileContentSlot">
         <div class="optional-summary-left">
           <div class="optional-title-line">
-            <h2 class="optional-title">Saved Profile</h2>
-            <span id="profileSummaryBadge" class="soft-badge is-neutral">Optional</span>
+            <h2 class="optional-title" data-i18n="savedProfileTitle">Saved Profile</h2>
+            <span id="profileSummaryBadge" class="soft-badge is-neutral" data-i18n="optionalBadge">Optional</span>
           </div>
-          <span id="profileSummarySub" class="optional-sub">Save a date of birth, ZIP code, and job so your age and answers never contradict each other.</span>
+          <span id="profileSummarySub" class="optional-sub" data-i18n="profileDefaultSub">Save a date of birth, ZIP code, and job so your age and answers never contradict each other.</span>
         </div>
         <div class="optional-summary-right">
           <svg class="chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
@@ -1657,83 +1782,83 @@
           <div class="optional-content">
         <div class="profile-disclaimer" role="note">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
-          <div><strong>Privacy note:</strong> These details stay saved locally in your browser and are <strong>only used to personalize survey answers and avoid screenouts</strong>. You don't have to use real info—feel free to enter a made-up persona or click <strong>Fill Sample</strong>.</div>
+          <div data-i18n-html="profilePrivacyHtml"><strong>Privacy note:</strong> These details stay saved locally in your browser and are <strong>only used to personalize survey answers and avoid screenouts</strong>. You don't have to use real info—feel free to enter a made-up persona or click <strong>Fill Sample</strong>.</div>
         </div>
 
         <div class="field-top">
-          <span class="field-label">Fill in whatever you want (or click Fill Sample)</span>
-          <span id="profileStatusNote" class="field-status" role="status" aria-live="polite">Saved locally on your browser</span>
+          <span class="field-label" data-i18n="profileFieldHint">Fill in whatever you want (or click Fill Sample)</span>
+          <span id="profileStatusNote" class="field-status" role="status" aria-live="polite" data-i18n="profileSavedLocal">Saved locally on your browser</span>
         </div>
 
         <form id="profileForm" novalidate>
           <div class="profile-grid">
             <div class="profile-field">
-              <label for="profName">Full Name</label>
+              <label for="profName" data-i18n="profNameLabel">Full Name</label>
               <input id="profName" type="text" class="input" placeholder="Jordan Ellis" />
             </div>
             <div class="profile-field">
-              <label for="profEmail">Email</label>
+              <label for="profEmail" data-i18n="profEmailLabel">Email</label>
               <input id="profEmail" type="email" class="input" placeholder="jordan.ellis89@gmail.com" />
             </div>
             <div class="profile-field">
               <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-                <label for="profDob">Date of Birth</label>
+                <label for="profDob" data-i18n="profDobLabel">Date of Birth</label>
                 <span id="profDobAgeReadout" style="font-size:11.5px;color:var(--accent-text);font-weight:600;"></span>
               </div>
               <input id="profDob" type="date" min="1920-01-01" max="2010-12-31" class="input" />
             </div>
             <div class="profile-field">
-              <label for="profGender">Gender</label>
+              <label for="profGender" data-i18n="profGenderLabel">Gender</label>
               <select id="profGender" class="input">
-                <option value="">Auto</option>
-                <option value="Male">Male</option>
-                <option value="Female">Female</option>
-                <option value="Non-binary">Non-binary</option>
+                <option value="" data-i18n="optAuto">Auto</option>
+                <option value="Male" data-i18n="optMale">Male</option>
+                <option value="Female" data-i18n="optFemale">Female</option>
+                <option value="Non-binary" data-i18n="optNonBinary">Non-binary</option>
               </select>
             </div>
             <div class="profile-field">
-              <label for="profZip">ZIP Code</label>
+              <label for="profZip" data-i18n="profZipLabel">ZIP Code</label>
               <input id="profZip" type="text" maxlength="10" class="input" placeholder="60611" />
             </div>
             <div class="profile-field">
-              <label for="profLocation">City, State</label>
+              <label for="profLocation" data-i18n="profLocationLabel">City, State</label>
               <input id="profLocation" type="text" class="input" placeholder="Chicago, IL" />
             </div>
             <div class="profile-field">
-              <label for="profJob">Job / Status</label>
+              <label for="profJob" data-i18n="profJobLabel">Job / Status</label>
               <input id="profJob" type="text" class="input" placeholder="Supply chain analyst, full-time" />
             </div>
             <div class="profile-field">
-              <label for="profIncome">Household Income</label>
+              <label for="profIncome" data-i18n="profIncomeLabel">Household Income</label>
               <input id="profIncome" type="text" class="input" placeholder="$75,000 - $99,999" />
             </div>
             <div class="profile-field">
-              <label for="profHousehold">Household &amp; Kids</label>
+              <label for="profHousehold" data-i18n="profHouseholdLabel">Household &amp; Kids</label>
               <input id="profHousehold" type="text" class="input" placeholder="Married, 1 child" />
             </div>
             <div class="profile-field">
-              <label for="profPolitics">Political Lean</label>
+              <label for="profPolitics" data-i18n="profPoliticsLabel">Political Lean</label>
               <select id="profPolitics" class="input">
-                <option value="">Auto</option>
-                <option value="Moderate">Moderate</option>
-                <option value="Somewhat liberal">Somewhat liberal</option>
-                <option value="Somewhat conservative">Somewhat conservative</option>
-                <option value="Liberal">Liberal</option>
-                <option value="Conservative">Conservative</option>
-                <option value="Independent">Independent</option>
+                <option value="" data-i18n="optAuto">Auto</option>
+                <option value="Moderate" data-i18n="optModerate">Moderate</option>
+                <option value="Somewhat liberal" data-i18n="optSomewhatLiberal">Somewhat liberal</option>
+                <option value="Somewhat conservative" data-i18n="optSomewhatConservative">Somewhat conservative</option>
+                <option value="Liberal" data-i18n="optLiberal">Liberal</option>
+                <option value="Conservative" data-i18n="optConservative">Conservative</option>
+                <option value="Independent" data-i18n="optIndependent">Independent</option>
               </select>
             </div>
             <div class="profile-field is-full">
-              <label for="profNotes">Extra Notes (Education, Streaming, Car, etc.)</label>
+              <label for="profNotes" data-i18n="profNotesLabel">Extra Notes (Education, Streaming, Car, etc.)</label>
               <input id="profNotes" type="text" class="input" placeholder="B.S. degree, owns townhouse, uses Netflix and YouTube on smart TV" />
             </div>
           </div>
 
           <div class="profile-actions" style="margin-top: 16px;">
             <div class="btn-group">
-              <button type="submit" id="saveProfileBtn" class="btn btn-sm btn-accent">Save Profile</button>
-              <button type="button" id="sampleProfileBtn" class="btn btn-sm btn-outline">Fill Sample</button>
-              <button type="button" id="clearProfileBtn" class="btn btn-sm btn-danger-outline is-hidden">Clear</button>
+              <button type="submit" id="saveProfileBtn" class="btn btn-sm btn-accent" data-i18n="saveProfile">Save Profile</button>
+              <button type="button" id="sampleProfileBtn" class="btn btn-sm btn-outline" data-i18n="fillSample">Fill Sample</button>
+              <button type="button" id="clearProfileBtn" class="btn btn-sm btn-danger-outline is-hidden" data-i18n="clear">Clear</button>
             </div>
           </div>
         </form>
@@ -1748,12 +1873,12 @@
       <div class="toggle-card">
         <div class="optional-summary-left">
           <div class="optional-title-line">
-            <h2 class="optional-title">True Auto Mode</h2>
-            <span id="trueAutoStateBadge" class="soft-badge is-neutral">OFF</span>
+            <h2 class="optional-title" data-i18n="trueAutoTitle">True Auto Mode</h2>
+            <span id="trueAutoStateBadge" class="soft-badge is-neutral" data-i18n="stateOff">OFF</span>
           </div>
-          <span id="trueAutoNote" class="optional-sub">Stops safely when you finish a survey. Turn on to automatically pick the next survey on gain.gg/surveys.</span>
+          <span id="trueAutoNote" class="optional-sub" data-i18n="trueAutoDefaultNote">Stops safely when you finish a survey. Turn on to automatically pick the next survey on gain.gg/surveys.</span>
         </div>
-        <button type="button" id="trueAutoToggle" class="switch-btn" role="switch" aria-checked="false" aria-label="Toggle True Auto mode">
+        <button type="button" id="trueAutoToggle" class="switch-btn" role="switch" aria-checked="false" aria-label="Toggle True Auto mode" data-i18n-aria="trueAutoToggleAria">
           <span class="switch-knob"></span>
         </button>
       </div>
@@ -1764,12 +1889,12 @@
           <div class="toggle-card">
             <div class="optional-summary-left">
               <div class="optional-title-line">
-                <h2 class="optional-title">Pause on CAPTCHA</h2>
-                <span id="pauseCaptchaStateBadge" class="soft-badge">ON</span>
+                <h2 class="optional-title" data-i18n="pauseCaptchaTitle">Pause on CAPTCHA</h2>
+                <span id="pauseCaptchaStateBadge" class="soft-badge" data-i18n="stateOn">ON</span>
               </div>
-              <span id="pauseCaptchaNote" class="optional-sub">Pauses at CAPTCHAs and auto-resumes once you solve them. Turn off to close CAPTCHA tabs and return to gain.gg/surveys.</span>
+              <span id="pauseCaptchaNote" class="optional-sub" data-i18n="pauseCaptchaDefaultNote">Pauses at CAPTCHAs and auto-resumes once you solve them. Turn off to close CAPTCHA tabs and return to gain.gg/surveys.</span>
             </div>
-            <button type="button" id="pauseCaptchaToggle" class="switch-btn" role="switch" aria-checked="true" aria-label="Toggle Pause on CAPTCHA" tabindex="-1">
+            <button type="button" id="pauseCaptchaToggle" class="switch-btn" role="switch" aria-checked="true" aria-label="Toggle Pause on CAPTCHA" data-i18n-aria="pauseCaptchaToggleAria" tabindex="-1">
               <span class="switch-knob"></span>
             </button>
           </div>
@@ -1781,33 +1906,33 @@
     <div id="step-logs" class="toggle-card">
       <div class="optional-summary-left">
         <div class="optional-title-line">
-          <h2 class="optional-title">AI Fallback Logs</h2>
+          <h2 class="optional-title" data-i18n="logsTitle">AI Fallback Logs</h2>
           <span id="selfHealLogBadge" class="soft-badge is-neutral">0 saved</span>
         </div>
-        <span id="selfHealLogNote" class="optional-sub">Saved locally when AI helps a stuck page.</span>
+        <span id="selfHealLogNote" class="optional-sub" data-i18n="logsEmptyNote">Saved locally when AI helps a stuck page.</span>
       </div>
       <div class="btn-group">
         <button type="button" id="downloadLogsBtn" class="btn btn-sm btn-outline" disabled>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-          <span>Download (.txt)</span>
+          <span data-i18n="downloadTxt">Download (.txt)</span>
         </button>
         <button type="button" id="emailLogsBtn" class="btn btn-sm btn-outline" disabled>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
-          <span>Send Logs</span>
+          <span data-i18n="sendLogs">Send Logs</span>
         </button>
-        <button type="button" id="clearLogsBtn" class="btn btn-sm btn-danger-outline is-hidden">Clear</button>
+        <button type="button" id="clearLogsBtn" class="btn btn-sm btn-danger-outline is-hidden" data-i18n="clear">Clear</button>
       </div>
     </div>
   </main>
 
   <footer class="footer">
     <div class="wrap footer-inner">
-      <span id="updateStatusText">Universal Survey Solver · Free &amp; Open Source</span>
+      <span id="updateStatusText" data-i18n="footerDefault">Universal Survey Solver · Free &amp; Open Source</span>
       <div class="footer-links">
         <a href="https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini" target="_blank" rel="noopener noreferrer" class="footer-link">Greasy Fork</a>
         <a href="https://aistudio.google.com/api-keys" target="_blank" rel="noopener noreferrer" class="footer-link">Google AI Studio</a>
         <a href="https://gain.gg/surveys" target="_blank" rel="noopener noreferrer" class="footer-link">gain.gg</a>
-        <button type="button" id="footerCheckUpdateBtn" class="footer-link is-hidden">Check for updates</button>
+        <button type="button" id="footerCheckUpdateBtn" class="footer-link is-hidden" data-i18n="checkForUpdates">Check for updates</button>
       </div>
     </div>
   </footer>
@@ -1819,14 +1944,14 @@
         <span class="modal-icon" aria-hidden="true">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
         </span>
-        <h2 id="trueAutoModalTitle" class="modal-title">Caution: Experimental Mode</h2>
+        <h2 id="trueAutoModalTitle" class="modal-title" data-i18n="trueAutoModalTitle">Caution: Experimental Mode</h2>
       </div>
-      <p id="trueAutoModalDesc" class="modal-body">
+      <p id="trueAutoModalDesc" class="modal-body" data-i18n-html="trueAutoModalDescHtml">
         <strong>True Auto Mode is not perfect.</strong> Enabling it is subject to bugs, unexpected redirects, stuck pages, or tab-closing issues depending on the survey provider. Keep an eye on your browser while it runs.
       </p>
       <div class="modal-actions">
         <button type="button" id="trueAutoConfirmBtn" class="btn btn-accent" disabled>Enable True Auto (3s)</button>
-        <button type="button" id="trueAutoCancelBtn" class="btn btn-outline">Cancel</button>
+        <button type="button" id="trueAutoCancelBtn" class="btn btn-outline" data-i18n="cancel">Cancel</button>
       </div>
     </div>
   </div>
@@ -1838,34 +1963,1105 @@
         <span class="modal-icon is-accent" aria-hidden="true">
           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
         </span>
-        <h2 id="sendLogsModalTitle" class="modal-title">Send Logs</h2>
+        <h2 id="sendLogsModalTitle" class="modal-title" data-i18n="sendLogs">Send Logs</h2>
       </div>
-      <p id="sendLogsModalDesc" class="modal-body">
+      <p id="sendLogsModalDesc" class="modal-body" data-i18n="sendLogsModalDesc">
         Creates a share URL for your logs so you can copy it or email it.
       </p>
       <div class="modal-email-row">
-        <span id="pasteLinkStatus">Creating share URL…</span>
-        <button type="button" id="retryPasteUploadBtn" class="btn btn-sm btn-outline is-hidden" style="height:28px;padding:0 10px;font-size:12px;">Retry</button>
+        <span id="pasteLinkStatus" data-i18n="creatingShareUrl">Creating share URL…</span>
+        <button type="button" id="retryPasteUploadBtn" class="btn btn-sm btn-outline is-hidden" style="height:28px;padding:0 10px;font-size:12px;" data-i18n="retry">Retry</button>
       </div>
       <div class="modal-email-row">
         <span>privacy.elliptic748@slmails.com</span>
-        <button type="button" id="copyLogEmailBtn" class="btn btn-sm btn-outline" style="height:28px;padding:0 10px;font-size:12px;">Copy</button>
+        <button type="button" id="copyLogEmailBtn" class="btn btn-sm btn-outline" style="height:28px;padding:0 10px;font-size:12px;" data-i18n="copy">Copy</button>
       </div>
       <div class="modal-actions">
-        <a id="openGmailLogsLink" href="https://mail.google.com/mail/?view=cm&amp;fs=1&amp;to=privacy.elliptic748@slmails.com" target="_blank" rel="noopener noreferrer" class="btn btn-accent is-disabled" aria-disabled="true">Creating share URL…</a>
-        <button type="button" id="copyPasteUrlBtn" class="btn btn-outline" disabled>Copy Share URL</button>
-        <a id="openMailtoLogsLink" href="mailto:privacy.elliptic748@slmails.com" class="btn btn-outline is-disabled" aria-disabled="true">Email via Default Mail App</a>
-        <button type="button" id="sendLogsCloseBtn" class="btn btn-danger-outline">Close</button>
+        <a id="openGmailLogsLink" href="https://mail.google.com/mail/?view=cm&amp;fs=1&amp;to=privacy.elliptic748@slmails.com" target="_blank" rel="noopener noreferrer" class="btn btn-accent is-disabled" aria-disabled="true" data-i18n="creatingShareUrl">Creating share URL…</a>
+        <button type="button" id="copyPasteUrlBtn" class="btn btn-outline" disabled data-i18n="copyShareUrl">Copy Share URL</button>
+        <a id="openMailtoLogsLink" href="mailto:privacy.elliptic748@slmails.com" class="btn btn-outline is-disabled" aria-disabled="true" data-i18n="emailDefaultApp">Email via Default Mail App</a>
+        <button type="button" id="sendLogsCloseBtn" class="btn btn-danger-outline" data-i18n="close">Close</button>
       </div>
     </div>
   </div>
 
   <script>
     (function () {
+      const LANG_LS_KEY = 'gt_welcome_lang';
+      const LANG_META = [{"code": "en", "short": "EN", "name": "English"}, {"code": "es", "short": "ES", "name": "Español"}, {"code": "fr", "short": "FR", "name": "Français"}, {"code": "de", "short": "DE", "name": "Deutsch"}, {"code": "pt", "short": "PT", "name": "Português"}, {"code": "ru", "short": "RU", "name": "Русский"}, {"code": "zh", "short": "ZH", "name": "简体中文"}, {"code": "ja", "short": "JA", "name": "日本語"}];
+      const I18N = {
+        "en": {
+          "pageTitle": "Universal Survey Solver — Dashboard",
+          "pageDesc": "Quick controls for Universal Survey Solver: manage your Google Gemini API key, launch gain.gg/surveys, and configure optional settings.",
+          "skipToSetup": "Skip to setup",
+          "langLabel": "Language",
+          "langAria": "Change language",
+          "themeAria": "Toggle light or dark theme",
+          "bridgeConnecting": "Connecting…",
+          "bridgeConnected": "Connected · v{version}",
+          "bridgeNotInstalled": "Not installed",
+          "updatesBtn": "Updates",
+          "updatesTitle": "Check Greasy Fork for updates",
+          "updatesChecking": "Checking…",
+          "updatesUpToDate": "Up to date",
+          "updateAvailable": "Update available",
+          "updateToVersion": "Update to v{version}",
+          "heroWelcome": "Welcome, {name}.",
+          "sampleAnonTooltip": "Sample persona (not your real name)",
+          "heroSubtitleHtml": "Quick controls for your API key, <strong>gain.gg/surveys</strong>, and optional settings.",
+          "notInstalledHtml": "<strong>Script not detected yet.</strong> Install Tampermonkey and the script first, then refresh this page to save your key in one click.",
+          "installScript": "Install Script",
+          "apiKeyTitle": "Gemini API Key",
+          "keyMissing": "Missing",
+          "keySavedBadge": "Saved",
+          "step1SubMissing": "Paste your free Google Gemini API key below to get started.",
+          "step1SubConnectedMasked": "Connected ({masked}) · stored locally",
+          "step1SubConnected": "Connected · stored locally in Tampermonkey",
+          "rateLimits": "Rate Limits",
+          "editKey": "Edit Key",
+          "done": "Done",
+          "yourApiKey": "Your Gemini API Key",
+          "keyStoredLocal": "Stored locally in Tampermonkey",
+          "keySavedStatus": "Key saved ({masked})",
+          "keyClearedStatus": "Saved key cleared",
+          "keyInvalidInput": "Paste a valid Google AI Studio key first",
+          "keyScriptMissing": "Script not detected — refresh after installing, or use the Tampermonkey menu",
+          "keyInvalidGeneric": "Invalid API key",
+          "keyPlaceholder": "Paste your key here…",
+          "keyPlaceholderSaved": "Saved: {masked} (paste new key to replace)",
+          "showApiKey": "Show API key",
+          "hideApiKey": "Hide API key",
+          "saveKey": "Save Key",
+          "savedCheck": "Saved ✓",
+          "clear": "Clear",
+          "getFreeKey": "Get Free Key",
+          "recommendedSiteAria": "Recommended survey site",
+          "recommendedSiteTag": "Recommended site",
+          "launchDesc": "Open a survey from the wall and turn on Auto-Farm.",
+          "openGainBtn": "Open gain.gg/surveys",
+          "optionalSettings": "Optional Settings",
+          "savedProfileTitle": "Saved Profile",
+          "optionalBadge": "Optional",
+          "activeBadge": "Active",
+          "profileDefaultSub": "Save a date of birth, ZIP code, and job so your age and answers never contradict each other.",
+          "profileActiveFallback": "Profile saved and active for your surveys.",
+          "profilePrivacyHtml": "<strong>Privacy note:</strong> These details stay saved locally in your browser and are <strong>only used to personalize survey answers and avoid screenouts</strong>. You don't have to use real info—feel free to enter a made-up persona or click <strong>Fill Sample</strong>.",
+          "profileFieldHint": "Fill in whatever you want (or click Fill Sample)",
+          "profileSavedLocal": "Saved locally on your browser",
+          "profileSynced": "Synced with script",
+          "profileSampleFilled": "Sample filled — click Save Profile to apply",
+          "profileSavedBrowserOnly": "Saved in browser (connect script to sync)",
+          "profileCleared": "Profile cleared",
+          "profNameLabel": "Full Name",
+          "profEmailLabel": "Email",
+          "profDobLabel": "Date of Birth",
+          "profAgeReadout": "Age: {age}",
+          "profGenderLabel": "Gender",
+          "optAuto": "Auto",
+          "optMale": "Male",
+          "optFemale": "Female",
+          "optNonBinary": "Non-binary",
+          "profZipLabel": "ZIP Code",
+          "profLocationLabel": "City, State",
+          "profJobLabel": "Job / Status",
+          "profIncomeLabel": "Household Income",
+          "profHouseholdLabel": "Household & Kids",
+          "profPoliticsLabel": "Political Lean",
+          "optModerate": "Moderate",
+          "optSomewhatLiberal": "Somewhat liberal",
+          "optSomewhatConservative": "Somewhat conservative",
+          "optLiberal": "Liberal",
+          "optConservative": "Conservative",
+          "optIndependent": "Independent",
+          "profNotesLabel": "Extra Notes (Education, Streaming, Car, etc.)",
+          "saveProfile": "Save Profile",
+          "fillSample": "Fill Sample",
+          "trueAutoTitle": "True Auto Mode",
+          "trueAutoToggleAria": "Toggle True Auto mode",
+          "stateOn": "ON",
+          "stateOff": "OFF",
+          "trueAutoDefaultNote": "Stops safely when you finish a survey. Turn on to automatically pick the next survey on gain.gg/surveys.",
+          "trueAutoOnNote": "On ({status}) — returning to gain.gg/surveys will automatically pick the next survey.",
+          "trueAutoOffNote": "Off ({status}) — stops safely when you finish a survey without launching another one.",
+          "pauseCaptchaTitle": "Pause on CAPTCHA",
+          "pauseCaptchaToggleAria": "Toggle Pause on CAPTCHA",
+          "pauseCaptchaDefaultNote": "Pauses at CAPTCHAs and auto-resumes once you solve them. Turn off to close CAPTCHA tabs and return to gain.gg/surveys.",
+          "pauseCaptchaOnNote": "On ({status}) — pauses at CAPTCHAs without closing the tab and auto-resumes after you solve it.",
+          "pauseCaptchaOffNote": "Off ({status}) — closes CAPTCHA tabs and returns to gain.gg/surveys.",
+          "statusSyncing": "syncing…",
+          "statusSavedLocally": "saved locally",
+          "statusSynced": "synced",
+          "logsTitle": "AI Fallback Logs",
+          "logsSavedCount": "{count} saved",
+          "logsEmptyNote": "Saved locally when AI helps a stuck page. Can be downloaded or shared by URL.",
+          "logsHasItemsNote": "{count} saved. These logs immensely help development, so please consider clicking Send Logs.",
+          "logsClearedNote": "Logs cleared.",
+          "downloadTxt": "Download (.txt)",
+          "sendLogs": "Send Logs",
+          "footerDefault": "Universal Survey Solver · Free & Open Source",
+          "footerLatest": "Universal Survey Solver v{version} (latest)",
+          "footerNewVersion": "New version v{version} available",
+          "footerUpdateFailed": "Update check failed ({error})",
+          "checkForUpdates": "Check for updates",
+          "trueAutoModalTitle": "Caution: Experimental Mode",
+          "trueAutoModalDescHtml": "<strong>True Auto Mode is not perfect.</strong> Enabling it is subject to bugs, unexpected redirects, stuck pages, or tab-closing issues depending on the survey provider. Keep an eye on your browser while it runs.",
+          "enableTrueAutoCountdown": "Enable True Auto ({seconds}s)",
+          "enableTrueAuto": "Enable True Auto",
+          "cancel": "Cancel",
+          "sendLogsModalDesc": "Creates a share URL for your logs so you can copy it or email it.",
+          "creatingShareUrl": "Creating share URL…",
+          "shareUrlFailed": "Could not create share URL — hit Retry or download .txt",
+          "retry": "Retry",
+          "copy": "Copy",
+          "copiedCheck": "Copied ✓",
+          "emailShareGmail": "Email Share URL (Gmail)",
+          "copyShareUrl": "Copy Share URL",
+          "emailDefaultApp": "Email via Default Mail App",
+          "close": "Close"
+        },
+        "es": {
+          "pageTitle": "Universal Survey Solver — Panel",
+          "pageDesc": "Controles rápidos para Universal Survey Solver: gestiona tu clave API de Google Gemini, abre gain.gg/surveys y ajusta la configuración opcional.",
+          "skipToSetup": "Ir a la configuración",
+          "langLabel": "Idioma",
+          "langAria": "Cambiar idioma",
+          "themeAria": "Cambiar tema claro u oscuro",
+          "bridgeConnecting": "Conectando…",
+          "bridgeConnected": "Conectado · v{version}",
+          "bridgeNotInstalled": "No instalado",
+          "updatesBtn": "Actualizaciones",
+          "updatesTitle": "Buscar actualizaciones en Greasy Fork",
+          "updatesChecking": "Buscando…",
+          "updatesUpToDate": "Al día",
+          "updateAvailable": "Actualización disponible",
+          "updateToVersion": "Actualizar a v{version}",
+          "heroWelcome": "Hola, {name}.",
+          "sampleAnonTooltip": "Perfil de ejemplo (no es tu nombre real)",
+          "heroSubtitleHtml": "Controles rápidos para tu clave API, <strong>gain.gg/surveys</strong> y ajustes opcionales.",
+          "notInstalledHtml": "<strong>Script aún no detectado.</strong> Instala primero Tampermonkey y el script, luego recarga esta página para guardar tu clave con un clic.",
+          "installScript": "Instalar script",
+          "apiKeyTitle": "Clave API de Gemini",
+          "keyMissing": "Falta",
+          "keySavedBadge": "Guardada",
+          "step1SubMissing": "Pega abajo tu clave API gratuita de Google Gemini para empezar.",
+          "step1SubConnectedMasked": "Conectada ({masked}) · guardada localmente",
+          "step1SubConnected": "Conectada · guardada localmente en Tampermonkey",
+          "rateLimits": "Límites de uso",
+          "editKey": "Editar clave",
+          "done": "Listo",
+          "yourApiKey": "Tu clave API de Gemini",
+          "keyStoredLocal": "Guardada localmente en Tampermonkey",
+          "keySavedStatus": "Clave guardada ({masked})",
+          "keyClearedStatus": "Clave guardada eliminada",
+          "keyInvalidInput": "Pega primero una clave válida de Google AI Studio",
+          "keyScriptMissing": "Script no detectado — recarga tras instalarlo o usa el menú de Tampermonkey",
+          "keyInvalidGeneric": "Clave API no válida",
+          "keyPlaceholder": "Pega tu clave aquí…",
+          "keyPlaceholderSaved": "Guardada: {masked} (pega una nueva clave para reemplazarla)",
+          "showApiKey": "Mostrar clave API",
+          "hideApiKey": "Ocultar clave API",
+          "saveKey": "Guardar clave",
+          "savedCheck": "Guardado ✓",
+          "clear": "Borrar",
+          "getFreeKey": "Obtener clave gratis",
+          "recommendedSiteAria": "Sitio de encuestas recomendado",
+          "recommendedSiteTag": "Sitio recomendado",
+          "launchDesc": "Abre una encuesta del muro y activa Auto-Farm.",
+          "openGainBtn": "Abrir gain.gg/surveys",
+          "optionalSettings": "Ajustes opcionales",
+          "savedProfileTitle": "Perfil guardado",
+          "optionalBadge": "Opcional",
+          "activeBadge": "Activo",
+          "profileDefaultSub": "Guarda fecha de nacimiento, código postal y empleo para que tu edad y respuestas nunca se contradigan.",
+          "profileActiveFallback": "Perfil guardado y activo para tus encuestas.",
+          "profilePrivacyHtml": "<strong>Nota de privacidad:</strong> Estos datos se guardan localmente en tu navegador y <strong>solo se usan para personalizar respuestas y evitar descalificaciones</strong>. No necesitas usar datos reales: puedes inventar un perfil o pulsar <strong>Rellenar ejemplo</strong>.",
+          "profileFieldHint": "Rellena lo que quieras (o pulsa Rellenar ejemplo)",
+          "profileSavedLocal": "Guardado localmente en tu navegador",
+          "profileSynced": "Sincronizado con el script",
+          "profileSampleFilled": "Ejemplo rellenado — pulsa Guardar perfil para aplicar",
+          "profileSavedBrowserOnly": "Guardado en el navegador (conecta el script para sincronizar)",
+          "profileCleared": "Perfil borrado",
+          "profNameLabel": "Nombre completo",
+          "profEmailLabel": "Correo electrónico",
+          "profDobLabel": "Fecha de nacimiento",
+          "profAgeReadout": "Edad: {age}",
+          "profGenderLabel": "Género",
+          "optAuto": "Automático",
+          "optMale": "Masculino",
+          "optFemale": "Femenino",
+          "optNonBinary": "No binario",
+          "profZipLabel": "Código postal",
+          "profLocationLabel": "Ciudad, Estado",
+          "profJobLabel": "Trabajo / Situación",
+          "profIncomeLabel": "Ingresos del hogar",
+          "profHouseholdLabel": "Hogar e hijos",
+          "profPoliticsLabel": "Tendencia política",
+          "optModerate": "Moderado",
+          "optSomewhatLiberal": "Algo liberal",
+          "optSomewhatConservative": "Algo conservador",
+          "optLiberal": "Liberal",
+          "optConservative": "Conservador",
+          "optIndependent": "Independiente",
+          "profNotesLabel": "Notas adicionales (estudios, streaming, coche, etc.)",
+          "saveProfile": "Guardar perfil",
+          "fillSample": "Rellenar ejemplo",
+          "trueAutoTitle": "Modo True Auto",
+          "trueAutoToggleAria": "Activar o desactivar el modo True Auto",
+          "stateOn": "ACTIVO",
+          "stateOff": "INACTIVO",
+          "trueAutoDefaultNote": "Se detiene de forma segura al terminar una encuesta. Actívalo para elegir automáticamente la siguiente en gain.gg/surveys.",
+          "trueAutoOnNote": "Activo ({status}) — al volver a gain.gg/surveys se elegirá automáticamente la siguiente encuesta.",
+          "trueAutoOffNote": "Inactivo ({status}) — se detiene de forma segura al terminar una encuesta sin abrir otra.",
+          "pauseCaptchaTitle": "Pausar en CAPTCHA",
+          "pauseCaptchaToggleAria": "Activar o desactivar pausa en CAPTCHA",
+          "pauseCaptchaDefaultNote": "Pausa en los CAPTCHA y reanuda automáticamente al resolverlos. Desactívalo para cerrar la pestaña y volver a gain.gg/surveys.",
+          "pauseCaptchaOnNote": "Activo ({status}) — pausa en los CAPTCHA sin cerrar la pestaña y reanuda tras resolverlos.",
+          "pauseCaptchaOffNote": "Inactivo ({status}) — cierra las pestañas con CAPTCHA y vuelve a gain.gg/surveys.",
+          "statusSyncing": "sincronizando…",
+          "statusSavedLocally": "guardado localmente",
+          "statusSynced": "sincronizado",
+          "logsTitle": "Registros de respaldo IA",
+          "logsSavedCount": "{count} guardados",
+          "logsEmptyNote": "Se guardan localmente cuando la IA ayuda en una página bloqueada. Se pueden descargar o compartir por enlace.",
+          "logsHasItemsNote": "{count} guardados. Estos registros ayudan muchísimo al desarrollo; considera pulsar Enviar registros.",
+          "logsClearedNote": "Registros borrados.",
+          "downloadTxt": "Descargar (.txt)",
+          "sendLogs": "Enviar registros",
+          "footerDefault": "Universal Survey Solver · Gratis y de código abierto",
+          "footerLatest": "Universal Survey Solver v{version} (última)",
+          "footerNewVersion": "Nueva versión v{version} disponible",
+          "footerUpdateFailed": "Error al buscar actualizaciones ({error})",
+          "checkForUpdates": "Buscar actualizaciones",
+          "trueAutoModalTitle": "Precaución: modo experimental",
+          "trueAutoModalDescHtml": "<strong>El modo True Auto no es perfecto.</strong> Activarlo puede provocar fallos, redirecciones inesperadas, páginas atascadas o problemas al cerrar pestañas según el proveedor. Vigila tu navegador mientras se ejecuta.",
+          "enableTrueAutoCountdown": "Activar True Auto ({seconds}s)",
+          "enableTrueAuto": "Activar True Auto",
+          "cancel": "Cancelar",
+          "sendLogsModalDesc": "Crea un enlace para compartir tus registros y poder copiarlo o enviarlo por correo.",
+          "creatingShareUrl": "Creando enlace…",
+          "shareUrlFailed": "No se pudo crear el enlace — pulsa Reintentar o descarga el .txt",
+          "retry": "Reintentar",
+          "copy": "Copiar",
+          "copiedCheck": "Copiado ✓",
+          "emailShareGmail": "Enviar enlace (Gmail)",
+          "copyShareUrl": "Copiar enlace",
+          "emailDefaultApp": "Enviar con app de correo",
+          "close": "Cerrar"
+        },
+        "fr": {
+          "pageTitle": "Universal Survey Solver — Tableau de bord",
+          "pageDesc": "Contrôles rapides pour Universal Survey Solver : gérez votre clé API Google Gemini, ouvrez gain.gg/surveys et configurez les options.",
+          "skipToSetup": "Aller à la configuration",
+          "langLabel": "Langue",
+          "langAria": "Changer de langue",
+          "themeAria": "Basculer le thème clair ou sombre",
+          "bridgeConnecting": "Connexion…",
+          "bridgeConnected": "Connecté · v{version}",
+          "bridgeNotInstalled": "Non installé",
+          "updatesBtn": "Mises à jour",
+          "updatesTitle": "Vérifier les mises à jour sur Greasy Fork",
+          "updatesChecking": "Vérification…",
+          "updatesUpToDate": "À jour",
+          "updateAvailable": "Mise à jour disponible",
+          "updateToVersion": "Mettre à jour vers v{version}",
+          "heroWelcome": "Bienvenue, {name}.",
+          "sampleAnonTooltip": "Profil d'exemple (pas votre vrai nom)",
+          "heroSubtitleHtml": "Contrôles rapides pour votre clé API, <strong>gain.gg/surveys</strong> et les paramètres optionnels.",
+          "notInstalledHtml": "<strong>Script non détecté.</strong> Installez d'abord Tampermonkey et le script, puis actualisez cette page pour enregistrer votre clé en un clic.",
+          "installScript": "Installer le script",
+          "apiKeyTitle": "Clé API Gemini",
+          "keyMissing": "Manquante",
+          "keySavedBadge": "Enregistrée",
+          "step1SubMissing": "Collez votre clé API Google Gemini gratuite ci-dessous pour commencer.",
+          "step1SubConnectedMasked": "Connectée ({masked}) · stockée localement",
+          "step1SubConnected": "Connectée · stockée localement dans Tampermonkey",
+          "rateLimits": "Limites d'utilisation",
+          "editKey": "Modifier la clé",
+          "done": "Terminé",
+          "yourApiKey": "Votre clé API Gemini",
+          "keyStoredLocal": "Stockée localement dans Tampermonkey",
+          "keySavedStatus": "Clé enregistrée ({masked})",
+          "keyClearedStatus": "Clé enregistrée effacée",
+          "keyInvalidInput": "Collez d'abord une clé Google AI Studio valide",
+          "keyScriptMissing": "Script non détecté — actualisez après installation ou utilisez le menu Tampermonkey",
+          "keyInvalidGeneric": "Clé API invalide",
+          "keyPlaceholder": "Collez votre clé ici…",
+          "keyPlaceholderSaved": "Enregistrée : {masked} (collez une nouvelle clé pour remplacer)",
+          "showApiKey": "Afficher la clé API",
+          "hideApiKey": "Masquer la clé API",
+          "saveKey": "Enregistrer",
+          "savedCheck": "Enregistré ✓",
+          "clear": "Effacer",
+          "getFreeKey": "Obtenir une clé gratuite",
+          "recommendedSiteAria": "Site de sondages recommandé",
+          "recommendedSiteTag": "Site recommandé",
+          "launchDesc": "Ouvrez un sondage sur le mur et activez Auto-Farm.",
+          "openGainBtn": "Ouvrir gain.gg/surveys",
+          "optionalSettings": "Paramètres optionnels",
+          "savedProfileTitle": "Profil enregistré",
+          "optionalBadge": "Optionnel",
+          "activeBadge": "Actif",
+          "profileDefaultSub": "Enregistrez date de naissance, code postal et profession afin que votre âge et vos réponses restent cohérents.",
+          "profileActiveFallback": "Profil enregistré et actif pour vos sondages.",
+          "profilePrivacyHtml": "<strong>Confidentialité :</strong> Ces informations restent enregistrées localement dans votre navigateur et servent <strong>uniquement à personnaliser les réponses et éviter les disqualifications</strong>. Vous pouvez utiliser un profil fictif ou cliquer sur <strong>Exemple</strong>.",
+          "profileFieldHint": "Remplissez ce que vous souhaitez (ou cliquez sur Exemple)",
+          "profileSavedLocal": "Enregistré localement dans votre navigateur",
+          "profileSynced": "Synchronisé avec le script",
+          "profileSampleFilled": "Exemple rempli — cliquez sur Enregistrer le profil pour appliquer",
+          "profileSavedBrowserOnly": "Enregistré dans le navigateur (connectez le script pour synchroniser)",
+          "profileCleared": "Profil effacé",
+          "profNameLabel": "Nom complet",
+          "profEmailLabel": "E-mail",
+          "profDobLabel": "Date de naissance",
+          "profAgeReadout": "Âge : {age}",
+          "profGenderLabel": "Genre",
+          "optAuto": "Auto",
+          "optMale": "Homme",
+          "optFemale": "Femme",
+          "optNonBinary": "Non-binaire",
+          "profZipLabel": "Code postal",
+          "profLocationLabel": "Ville, État",
+          "profJobLabel": "Emploi / Statut",
+          "profIncomeLabel": "Revenu du foyer",
+          "profHouseholdLabel": "Foyer et enfants",
+          "profPoliticsLabel": "Orientation politique",
+          "optModerate": "Modéré",
+          "optSomewhatLiberal": "Plutôt libéral",
+          "optSomewhatConservative": "Plutôt conservateur",
+          "optLiberal": "Libéral",
+          "optConservative": "Conservateur",
+          "optIndependent": "Indépendant",
+          "profNotesLabel": "Notes supplémentaires (études, streaming, voiture, etc.)",
+          "saveProfile": "Enregistrer le profil",
+          "fillSample": "Exemple",
+          "trueAutoTitle": "Mode True Auto",
+          "trueAutoToggleAria": "Activer ou désactiver le mode True Auto",
+          "stateOn": "ACTIF",
+          "stateOff": "INACTIF",
+          "trueAutoDefaultNote": "S'arrête en toute sécurité à la fin d'un sondage. Activez-le pour choisir automatiquement le suivant sur gain.gg/surveys.",
+          "trueAutoOnNote": "Actif ({status}) — revenir sur gain.gg/surveys sélectionnera automatiquement le sondage suivant.",
+          "trueAutoOffNote": "Inactif ({status}) — s'arrête à la fin d'un sondage sans en lancer un autre.",
+          "pauseCaptchaTitle": "Pause sur CAPTCHA",
+          "pauseCaptchaToggleAria": "Activer ou désactiver la pause sur CAPTCHA",
+          "pauseCaptchaDefaultNote": "Met en pause sur les CAPTCHA et reprend automatiquement après résolution. Désactivez pour fermer l'onglet et revenir sur gain.gg/surveys.",
+          "pauseCaptchaOnNote": "Actif ({status}) — met en pause sur les CAPTCHA sans fermer l'onglet et reprend dès qu'ils sont résolus.",
+          "pauseCaptchaOffNote": "Inactif ({status}) — ferme les onglets CAPTCHA et revient sur gain.gg/surveys.",
+          "statusSyncing": "synchronisation…",
+          "statusSavedLocally": "enregistré localement",
+          "statusSynced": "synchronisé",
+          "logsTitle": "Journaux de secours IA",
+          "logsSavedCount": "{count} enregistrés",
+          "logsEmptyNote": "Enregistrés localement lorsque l'IA débloque une page. Téléchargeables ou partageables par lien.",
+          "logsHasItemsNote": "{count} enregistrés. Ces journaux aident énormément au développement, pensez à cliquer sur Envoyer.",
+          "logsClearedNote": "Journaux effacés.",
+          "downloadTxt": "Télécharger (.txt)",
+          "sendLogs": "Envoyer",
+          "footerDefault": "Universal Survey Solver · Gratuit & Open Source",
+          "footerLatest": "Universal Survey Solver v{version} (dernière)",
+          "footerNewVersion": "Nouvelle version v{version} disponible",
+          "footerUpdateFailed": "Échec de la vérification ({error})",
+          "checkForUpdates": "Vérifier les mises à jour",
+          "trueAutoModalTitle": "Attention : mode expérimental",
+          "trueAutoModalDescHtml": "<strong>Le mode True Auto n'est pas parfait.</strong> L'activer peut entraîner des bugs, des redirections inattendues, des pages bloquées ou des soucis de fermeture d'onglets selon le fournisseur. Gardez un œil sur votre navigateur.",
+          "enableTrueAutoCountdown": "Activer True Auto ({seconds}s)",
+          "enableTrueAuto": "Activer True Auto",
+          "cancel": "Annuler",
+          "sendLogsModalDesc": "Crée un lien de partage pour vos journaux afin de le copier ou de l'envoyer par e-mail.",
+          "creatingShareUrl": "Création du lien…",
+          "shareUrlFailed": "Impossible de créer le lien — cliquez sur Réessayer ou téléchargez le .txt",
+          "retry": "Réessayer",
+          "copy": "Copier",
+          "copiedCheck": "Copié ✓",
+          "emailShareGmail": "Envoyer le lien (Gmail)",
+          "copyShareUrl": "Copier le lien",
+          "emailDefaultApp": "Envoyer via l'app e-mail",
+          "close": "Fermer"
+        },
+        "de": {
+          "pageTitle": "Universal Survey Solver — Dashboard",
+          "pageDesc": "Schnellsteuerung für Universal Survey Solver: Google Gemini API-Schlüssel verwalten, gain.gg/surveys öffnen und optionale Einstellungen anpassen.",
+          "skipToSetup": "Zur Einrichtung springen",
+          "langLabel": "Sprache",
+          "langAria": "Sprache ändern",
+          "themeAria": "Helles oder dunkles Design umschalten",
+          "bridgeConnecting": "Verbinde…",
+          "bridgeConnected": "Verbunden · v{version}",
+          "bridgeNotInstalled": "Nicht installiert",
+          "updatesBtn": "Updates",
+          "updatesTitle": "Auf Greasy Fork nach Updates suchen",
+          "updatesChecking": "Prüfe…",
+          "updatesUpToDate": "Aktuell",
+          "updateAvailable": "Update verfügbar",
+          "updateToVersion": "Auf v{version} aktualisieren",
+          "heroWelcome": "Willkommen, {name}.",
+          "sampleAnonTooltip": "Beispielprofil (nicht dein echter Name)",
+          "heroSubtitleHtml": "Schnellsteuerung für deinen API-Schlüssel, <strong>gain.gg/surveys</strong> und optionale Einstellungen.",
+          "notInstalledHtml": "<strong>Skript noch nicht erkannt.</strong> Installiere zuerst Tampermonkey und das Skript, und lade dann diese Seite neu, um deinen Schlüssel mit einem Klick zu speichern.",
+          "installScript": "Skript installieren",
+          "apiKeyTitle": "Gemini API-Schlüssel",
+          "keyMissing": "Fehlt",
+          "keySavedBadge": "Gespeichert",
+          "step1SubMissing": "Füge unten deinen kostenlosen Google Gemini API-Schlüssel ein, um zu starten.",
+          "step1SubConnectedMasked": "Verbunden ({masked}) · lokal gespeichert",
+          "step1SubConnected": "Verbunden · lokal in Tampermonkey gespeichert",
+          "rateLimits": "Nutzungslimits",
+          "editKey": "Schlüssel ändern",
+          "done": "Fertig",
+          "yourApiKey": "Dein Gemini API-Schlüssel",
+          "keyStoredLocal": "Lokal in Tampermonkey gespeichert",
+          "keySavedStatus": "Schlüssel gespeichert ({masked})",
+          "keyClearedStatus": "Gespeicherter Schlüssel gelöscht",
+          "keyInvalidInput": "Füge zuerst einen gültigen Google AI Studio-Schlüssel ein",
+          "keyScriptMissing": "Skript nicht erkannt — nach Installation neu laden oder Tampermonkey-Menü nutzen",
+          "keyInvalidGeneric": "Ungültiger API-Schlüssel",
+          "keyPlaceholder": "Schlüssel hier einfügen…",
+          "keyPlaceholderSaved": "Gespeichert: {masked} (neuen Schlüssel zum Ersetzen einfügen)",
+          "showApiKey": "API-Schlüssel anzeigen",
+          "hideApiKey": "API-Schlüssel verbergen",
+          "saveKey": "Speichern",
+          "savedCheck": "Gespeichert ✓",
+          "clear": "Löschen",
+          "getFreeKey": "Kostenlosen Schlüssel holen",
+          "recommendedSiteAria": "Empfohlene Umfrageseite",
+          "recommendedSiteTag": "Empfohlene Seite",
+          "launchDesc": "Öffne eine Umfrage auf der Seite und aktiviere Auto-Farm.",
+          "openGainBtn": "gain.gg/surveys öffnen",
+          "optionalSettings": "Optionale Einstellungen",
+          "savedProfileTitle": "Gespeichertes Profil",
+          "optionalBadge": "Optional",
+          "activeBadge": "Aktiv",
+          "profileDefaultSub": "Speichere Geburtsdatum, Postleitzahl und Beruf, damit sich Alter und Antworten nie widersprechen.",
+          "profileActiveFallback": "Profil gespeichert und für deine Umfragen aktiv.",
+          "profilePrivacyHtml": "<strong>Datenschutzhinweis:</strong> Diese Angaben bleiben lokal in deinem Browser gespeichert und werden <strong>nur zur Personalisierung von Antworten und zur Vermeidung von Screenouts genutzt</strong>. Du musst keine echten Daten verwenden — erstelle eine fiktive Persona oder klicke auf <strong>Beispiel füllen</strong>.",
+          "profileFieldHint": "Fülle aus, was du möchtest (oder klicke auf Beispiel füllen)",
+          "profileSavedLocal": "Lokal im Browser gespeichert",
+          "profileSynced": "Mit Skript synchronisiert",
+          "profileSampleFilled": "Beispiel eingefügt — zum Anwenden Profil speichern klicken",
+          "profileSavedBrowserOnly": "Im Browser gespeichert (Skript zum Synchronisieren verbinden)",
+          "profileCleared": "Profil gelöscht",
+          "profNameLabel": "Vollständiger Name",
+          "profEmailLabel": "E-Mail",
+          "profDobLabel": "Geburtsdatum",
+          "profAgeReadout": "Alter: {age}",
+          "profGenderLabel": "Geschlecht",
+          "optAuto": "Auto",
+          "optMale": "Männlich",
+          "optFemale": "Weiblich",
+          "optNonBinary": "Nicht-binär",
+          "profZipLabel": "Postleitzahl",
+          "profLocationLabel": "Stadt, Bundesland",
+          "profJobLabel": "Beruf / Status",
+          "profIncomeLabel": "Haushaltseinkommen",
+          "profHouseholdLabel": "Haushalt & Kinder",
+          "profPoliticsLabel": "Politische Richtung",
+          "optModerate": "Moderat",
+          "optSomewhatLiberal": "Eher liberal",
+          "optSomewhatConservative": "Eher konservativ",
+          "optLiberal": "Liberal",
+          "optConservative": "Konservativ",
+          "optIndependent": "Unabhängig",
+          "profNotesLabel": "Weitere Notizen (Bildung, Streaming, Auto usw.)",
+          "saveProfile": "Profil speichern",
+          "fillSample": "Beispiel füllen",
+          "trueAutoTitle": "True Auto-Modus",
+          "trueAutoToggleAria": "True Auto-Modus umschalten",
+          "stateOn": "EIN",
+          "stateOff": "AUS",
+          "trueAutoDefaultNote": "Stoppt sicher nach Abschluss einer Umfrage. Aktivieren, um automatisch die nächste Umfrage auf gain.gg/surveys zu wählen.",
+          "trueAutoOnNote": "Ein ({status}) — bei Rückkehr zu gain.gg/surveys wird automatisch die nächste Umfrage gewählt.",
+          "trueAutoOffNote": "Aus ({status}) — stoppt sicher nach einer Umfrage, ohne eine weitere zu starten.",
+          "pauseCaptchaTitle": "Bei CAPTCHA pausieren",
+          "pauseCaptchaToggleAria": "Pause bei CAPTCHA umschalten",
+          "pauseCaptchaDefaultNote": "Pausiert bei CAPTCHAs und macht automatisch weiter, sobald du sie gelöst hast. Ausschalten, um CAPTCHA-Tabs zu schließen und zu gain.gg/surveys zurückzukehren.",
+          "pauseCaptchaOnNote": "Ein ({status}) — pausiert bei CAPTCHAs ohne den Tab zu schließen und setzt nach dem Lösen fort.",
+          "pauseCaptchaOffNote": "Aus ({status}) — schließt CAPTCHA-Tabs und kehrt zu gain.gg/surveys zurück.",
+          "statusSyncing": "synchronisiere…",
+          "statusSavedLocally": "lokal gespeichert",
+          "statusSynced": "synchronisiert",
+          "logsTitle": "KI-Fallback-Protokolle",
+          "logsSavedCount": "{count} gespeichert",
+          "logsEmptyNote": "Wird lokal gespeichert, wenn die KI bei einer blockierten Seite hilft. Kann heruntergeladen oder per URL geteilt werden.",
+          "logsHasItemsNote": "{count} gespeichert. Diese Protokolle helfen der Entwicklung enorm — sende sie gern über Protokolle senden.",
+          "logsClearedNote": "Protokolle gelöscht.",
+          "downloadTxt": "Herunterladen (.txt)",
+          "sendLogs": "Protokolle senden",
+          "footerDefault": "Universal Survey Solver · Kostenlos & Open Source",
+          "footerLatest": "Universal Survey Solver v{version} (aktuell)",
+          "footerNewVersion": "Neue Version v{version} verfügbar",
+          "footerUpdateFailed": "Update-Prüfung fehlgeschlagen ({error})",
+          "checkForUpdates": "Nach Updates suchen",
+          "trueAutoModalTitle": "Vorsicht: Experimenteller Modus",
+          "trueAutoModalDescHtml": "<strong>Der True Auto-Modus ist nicht perfekt.</strong> Je nach Umfrageanbieter können Fehler, unerwartete Weiterleitungen, hängende Seiten oder Probleme beim Schließen von Tabs auftreten. Behalte deinen Browser im Blick.",
+          "enableTrueAutoCountdown": "True Auto aktivieren ({seconds}s)",
+          "enableTrueAuto": "True Auto aktivieren",
+          "cancel": "Abbrechen",
+          "sendLogsModalDesc": "Erstellt eine Freigabe-URL für deine Protokolle zum Kopieren oder Versenden per E-Mail.",
+          "creatingShareUrl": "Erstelle Freigabe-URL…",
+          "shareUrlFailed": "Freigabe-URL konnte nicht erstellt werden — klicke auf Erneut versuchen oder lade .txt herunter",
+          "retry": "Erneut versuchen",
+          "copy": "Kopieren",
+          "copiedCheck": "Kopiert ✓",
+          "emailShareGmail": "URL per Gmail senden",
+          "copyShareUrl": "Freigabe-URL kopieren",
+          "emailDefaultApp": "Über Standard-Mail-App senden",
+          "close": "Schließen"
+        },
+        "pt": {
+          "pageTitle": "Universal Survey Solver — Painel",
+          "pageDesc": "Controles rápidos para o Universal Survey Solver: gerencie sua chave API do Google Gemini, abra gain.gg/surveys e ajuste opções.",
+          "skipToSetup": "Ir para a configuração",
+          "langLabel": "Idioma",
+          "langAria": "Alterar idioma",
+          "themeAria": "Alternar tema claro ou escuro",
+          "bridgeConnecting": "Conectando…",
+          "bridgeConnected": "Conectado · v{version}",
+          "bridgeNotInstalled": "Não instalado",
+          "updatesBtn": "Atualizações",
+          "updatesTitle": "Verificar atualizações no Greasy Fork",
+          "updatesChecking": "Verificando…",
+          "updatesUpToDate": "Atualizado",
+          "updateAvailable": "Atualização disponível",
+          "updateToVersion": "Atualizar para v{version}",
+          "heroWelcome": "Bem-vindo, {name}.",
+          "sampleAnonTooltip": "Perfil de exemplo (não é seu nome real)",
+          "heroSubtitleHtml": "Controles rápidos para sua chave API, <strong>gain.gg/surveys</strong> e ajustes opcionais.",
+          "notInstalledHtml": "<strong>Script ainda não detectado.</strong> Instale primeiro o Tampermonkey e o script, depois recarregue esta página para salvar sua chave em um clique.",
+          "installScript": "Instalar script",
+          "apiKeyTitle": "Chave API do Gemini",
+          "keyMissing": "Ausente",
+          "keySavedBadge": "Salva",
+          "step1SubMissing": "Cole sua chave API gratuita do Google Gemini abaixo para começar.",
+          "step1SubConnectedMasked": "Conectada ({masked}) · salva localmente",
+          "step1SubConnected": "Conectada · salva localmente no Tampermonkey",
+          "rateLimits": "Limites de uso",
+          "editKey": "Editar chave",
+          "done": "Concluído",
+          "yourApiKey": "Sua chave API do Gemini",
+          "keyStoredLocal": "Salva localmente no Tampermonkey",
+          "keySavedStatus": "Chave salva ({masked})",
+          "keyClearedStatus": "Chave salva removida",
+          "keyInvalidInput": "Cole primeiro uma chave válida do Google AI Studio",
+          "keyScriptMissing": "Script não detectado — recarregue após instalar ou use o menu do Tampermonkey",
+          "keyInvalidGeneric": "Chave API inválida",
+          "keyPlaceholder": "Cole sua chave aqui…",
+          "keyPlaceholderSaved": "Salva: {masked} (cole uma nova chave para substituir)",
+          "showApiKey": "Mostrar chave API",
+          "hideApiKey": "Ocultar chave API",
+          "saveKey": "Salvar chave",
+          "savedCheck": "Salvo ✓",
+          "clear": "Limpar",
+          "getFreeKey": "Obter chave grátis",
+          "recommendedSiteAria": "Site de pesquisas recomendado",
+          "recommendedSiteTag": "Site recomendado",
+          "launchDesc": "Abra uma pesquisa no mural e ative o Auto-Farm.",
+          "openGainBtn": "Abrir gain.gg/surveys",
+          "optionalSettings": "Configurações opcionais",
+          "savedProfileTitle": "Perfil salvo",
+          "optionalBadge": "Opcional",
+          "activeBadge": "Ativo",
+          "profileDefaultSub": "Salve data de nascimento, CEP e profissão para que sua idade e respostas nunca se contradigam.",
+          "profileActiveFallback": "Perfil salvo e ativo para suas pesquisas.",
+          "profilePrivacyHtml": "<strong>Nota de privacidade:</strong> Estes dados ficam salvos localmente no navegador e são <strong>usados apenas para personalizar respostas e evitar desqualificações</strong>. Você não precisa usar dados reais — crie uma persona fictícia ou clique em <strong>Preencher exemplo</strong>.",
+          "profileFieldHint": "Preencha o que quiser (ou clique em Preencher exemplo)",
+          "profileSavedLocal": "Salvo localmente no navegador",
+          "profileSynced": "Sincronizado com o script",
+          "profileSampleFilled": "Exemplo preenchido — clique em Salvar perfil para aplicar",
+          "profileSavedBrowserOnly": "Salvo no navegador (conecte o script para sincronizar)",
+          "profileCleared": "Perfil limpo",
+          "profNameLabel": "Nome completo",
+          "profEmailLabel": "E-mail",
+          "profDobLabel": "Data de nascimento",
+          "profAgeReadout": "Idade: {age}",
+          "profGenderLabel": "Gênero",
+          "optAuto": "Automático",
+          "optMale": "Masculino",
+          "optFemale": "Feminino",
+          "optNonBinary": "Não binário",
+          "profZipLabel": "CEP / Código postal",
+          "profLocationLabel": "Cidade, Estado",
+          "profJobLabel": "Trabalho / Situação",
+          "profIncomeLabel": "Renda familiar",
+          "profHouseholdLabel": "Família e filhos",
+          "profPoliticsLabel": "Posicionamento político",
+          "optModerate": "Moderado",
+          "optSomewhatLiberal": "Um pouco liberal",
+          "optSomewhatConservative": "Um pouco conservador",
+          "optLiberal": "Liberal",
+          "optConservative": "Conservador",
+          "optIndependent": "Independente",
+          "profNotesLabel": "Notas extras (escolaridade, streaming, carro, etc.)",
+          "saveProfile": "Salvar perfil",
+          "fillSample": "Preencher exemplo",
+          "trueAutoTitle": "Modo True Auto",
+          "trueAutoToggleAria": "Alternar modo True Auto",
+          "stateOn": "ATIVO",
+          "stateOff": "INATIVO",
+          "trueAutoDefaultNote": "Para com segurança ao terminar uma pesquisa. Ative para escolher automaticamente a próxima em gain.gg/surveys.",
+          "trueAutoOnNote": "Ativo ({status}) — ao voltar para gain.gg/surveys, a próxima pesquisa será escolhida automaticamente.",
+          "trueAutoOffNote": "Inativo ({status}) — para com segurança ao finalizar uma pesquisa sem abrir outra.",
+          "pauseCaptchaTitle": "Pausar em CAPTCHA",
+          "pauseCaptchaToggleAria": "Alternar pausa em CAPTCHA",
+          "pauseCaptchaDefaultNote": "Pausa em CAPTCHAs e retoma automaticamente quando você os resolve. Desative para fechar abas com CAPTCHA e voltar para gain.gg/surveys.",
+          "pauseCaptchaOnNote": "Ativo ({status}) — pausa em CAPTCHAs sem fechar a aba e retoma após resolver.",
+          "pauseCaptchaOffNote": "Inativo ({status}) — fecha abas com CAPTCHA e volta para gain.gg/surveys.",
+          "statusSyncing": "sincronizando…",
+          "statusSavedLocally": "salvo localmente",
+          "statusSynced": "sincronizado",
+          "logsTitle": "Logs de fallback da IA",
+          "logsSavedCount": "{count} salvos",
+          "logsEmptyNote": "Salvos localmente quando a IA ajuda em uma página travada. Podem ser baixados ou compartilhados por URL.",
+          "logsHasItemsNote": "{count} salvos. Esses logs ajudam muito no desenvolvimento — considere clicar em Enviar logs.",
+          "logsClearedNote": "Logs limpos.",
+          "downloadTxt": "Baixar (.txt)",
+          "sendLogs": "Enviar logs",
+          "footerDefault": "Universal Survey Solver · Gratuito e código aberto",
+          "footerLatest": "Universal Survey Solver v{version} (mais recente)",
+          "footerNewVersion": "Nova versão v{version} disponível",
+          "footerUpdateFailed": "Falha ao verificar atualizações ({error})",
+          "checkForUpdates": "Verificar atualizações",
+          "trueAutoModalTitle": "Atenção: modo experimental",
+          "trueAutoModalDescHtml": "<strong>O modo True Auto não é perfeito.</strong> Ativá-lo pode causar bugs, redirecionamentos inesperados, páginas travadas ou problemas ao fechar abas dependendo do provedor. Fique de olho no navegador enquanto ele roda.",
+          "enableTrueAutoCountdown": "Ativar True Auto ({seconds}s)",
+          "enableTrueAuto": "Ativar True Auto",
+          "cancel": "Cancelar",
+          "sendLogsModalDesc": "Cria um link de compartilhamento dos seus logs para copiar ou enviar por e-mail.",
+          "creatingShareUrl": "Criando link…",
+          "shareUrlFailed": "Não foi possível criar o link — clique em Tentar novamente ou baixe o .txt",
+          "retry": "Tentar novamente",
+          "copy": "Copiar",
+          "copiedCheck": "Copiado ✓",
+          "emailShareGmail": "Enviar link (Gmail)",
+          "copyShareUrl": "Copiar link",
+          "emailDefaultApp": "Enviar pelo app de e-mail",
+          "close": "Fechar"
+        },
+        "ru": {
+          "pageTitle": "Universal Survey Solver — Панель управления",
+          "pageDesc": "Быстрое управление Universal Survey Solver: ключ API Google Gemini, запуск gain.gg/surveys и дополнительные настройки.",
+          "skipToSetup": "Перейти к настройке",
+          "langLabel": "Язык",
+          "langAria": "Сменить язык",
+          "themeAria": "Переключить светлую или тёмную тему",
+          "bridgeConnecting": "Подключение…",
+          "bridgeConnected": "Подключено · v{version}",
+          "bridgeNotInstalled": "Не установлен",
+          "updatesBtn": "Обновления",
+          "updatesTitle": "Проверить обновления на Greasy Fork",
+          "updatesChecking": "Проверка…",
+          "updatesUpToDate": "Актуально",
+          "updateAvailable": "Доступно обновление",
+          "updateToVersion": "Обновить до v{version}",
+          "heroWelcome": "Привет, {name}.",
+          "sampleAnonTooltip": "Тестовый профиль (не ваше настоящее имя)",
+          "heroSubtitleHtml": "Быстрый доступ к ключу API, <strong>gain.gg/surveys</strong> и дополнительным настройкам.",
+          "notInstalledHtml": "<strong>Скрипт ещё не обнаружен.</strong> Сначала установите Tampermonkey и скрипт, затем обновите страницу, чтобы сохранить ключ в один клик.",
+          "installScript": "Установить скрипт",
+          "apiKeyTitle": "Ключ API Gemini",
+          "keyMissing": "Не задан",
+          "keySavedBadge": "Сохранён",
+          "step1SubMissing": "Вставьте бесплатный ключ API Google Gemini ниже, чтобы начать.",
+          "step1SubConnectedMasked": "Подключён ({masked}) · хранится локально",
+          "step1SubConnected": "Подключён · хранится локально в Tampermonkey",
+          "rateLimits": "Лимиты",
+          "editKey": "Изменить ключ",
+          "done": "Готово",
+          "yourApiKey": "Ваш ключ API Gemini",
+          "keyStoredLocal": "Хранится локально в Tampermonkey",
+          "keySavedStatus": "Ключ сохранён ({masked})",
+          "keyClearedStatus": "Сохранённый ключ удалён",
+          "keyInvalidInput": "Сначала вставьте корректный ключ Google AI Studio",
+          "keyScriptMissing": "Скрипт не найден — обновите страницу после установки или используйте меню Tampermonkey",
+          "keyInvalidGeneric": "Неверный ключ API",
+          "keyPlaceholder": "Вставьте ключ сюда…",
+          "keyPlaceholderSaved": "Сохранён: {masked} (вставьте новый для замены)",
+          "showApiKey": "Показать ключ API",
+          "hideApiKey": "Скрыть ключ API",
+          "saveKey": "Сохранить",
+          "savedCheck": "Сохранено ✓",
+          "clear": "Очистить",
+          "getFreeKey": "Получить ключ бесплатно",
+          "recommendedSiteAria": "Рекомендуемый сайт опросов",
+          "recommendedSiteTag": "Рекомендуемый сайт",
+          "launchDesc": "Откройте опрос со стены и включите Auto-Farm.",
+          "openGainBtn": "Открыть gain.gg/surveys",
+          "optionalSettings": "Дополнительные настройки",
+          "savedProfileTitle": "Сохранённый профиль",
+          "optionalBadge": "Необязательно",
+          "activeBadge": "Активен",
+          "profileDefaultSub": "Сохраните дату рождения, индекс и профессию, чтобы возраст и ответы всегда совпадали.",
+          "profileActiveFallback": "Профиль сохранён и используется в опросах.",
+          "profilePrivacyHtml": "<strong>Конфиденциальность:</strong> Эти данные хранятся локально в браузере и <strong>используются только для согласованности ответов и снижения отсевов</strong>. Реальные данные не обязательны — можно указать вымышленный профиль или нажать <strong>Заполнить пример</strong>.",
+          "profileFieldHint": "Заполните нужные поля (или нажмите «Заполнить пример»)",
+          "profileSavedLocal": "Сохранено локально в браузере",
+          "profileSynced": "Синхронизировано со скриптом",
+          "profileSampleFilled": "Пример заполнен — нажмите «Сохранить профиль»",
+          "profileSavedBrowserOnly": "Сохранено в браузере (подключите скрипт для синхронизации)",
+          "profileCleared": "Профиль очищен",
+          "profNameLabel": "Полное имя",
+          "profEmailLabel": "Эл. почта",
+          "profDobLabel": "Дата рождения",
+          "profAgeReadout": "Возраст: {age}",
+          "profGenderLabel": "Пол",
+          "optAuto": "Авто",
+          "optMale": "Мужской",
+          "optFemale": "Женский",
+          "optNonBinary": "Небинарный",
+          "profZipLabel": "Почтовый индекс",
+          "profLocationLabel": "Город, штат",
+          "profJobLabel": "Работа / статус",
+          "profIncomeLabel": "Доход семьи",
+          "profHouseholdLabel": "Семья и дети",
+          "profPoliticsLabel": "Политические взгляды",
+          "optModerate": "Умеренные",
+          "optSomewhatLiberal": "Скорее либеральные",
+          "optSomewhatConservative": "Скорее консервативные",
+          "optLiberal": "Либеральные",
+          "optConservative": "Консервативные",
+          "optIndependent": "Независимые",
+          "profNotesLabel": "Заметки (образование, сервисы, авто и т. д.)",
+          "saveProfile": "Сохранить профиль",
+          "fillSample": "Заполнить пример",
+          "trueAutoTitle": "Режим True Auto",
+          "trueAutoToggleAria": "Переключить режим True Auto",
+          "stateOn": "ВКЛ",
+          "stateOff": "ВЫКЛ",
+          "trueAutoDefaultNote": "Безопасно останавливается после опроса. Включите, чтобы автоматически выбирать следующий на gain.gg/surveys.",
+          "trueAutoOnNote": "Вкл ({status}) — при возврате на gain.gg/surveys автоматически выберется следующий опрос.",
+          "trueAutoOffNote": "Выкл ({status}) — безопасно останавливается после опроса без запуска следующего.",
+          "pauseCaptchaTitle": "Пауза на CAPTCHA",
+          "pauseCaptchaToggleAria": "Переключить паузу на CAPTCHA",
+          "pauseCaptchaDefaultNote": "Ставит на паузу при CAPTCHA и продолжает после решения. Выключите, чтобы закрывать вкладки с CAPTCHA и возвращаться на gain.gg/surveys.",
+          "pauseCaptchaOnNote": "Вкл ({status}) — ставит на паузу при CAPTCHA без закрытия вкладки и продолжает после решения.",
+          "pauseCaptchaOffNote": "Выкл ({status}) — закрывает вкладки с CAPTCHA и возвращается на gain.gg/surveys.",
+          "statusSyncing": "синхронизация…",
+          "statusSavedLocally": "сохранено локально",
+          "statusSynced": "синхронизировано",
+          "logsTitle": "Журнал резервного ИИ",
+          "logsSavedCount": "Сохранено: {count}",
+          "logsEmptyNote": "Сохраняется локально, когда ИИ помогает на зависшей странице. Можно скачать или поделиться ссылкой.",
+          "logsHasItemsNote": "Сохранено: {count}. Эти логи очень помогают в разработке — пожалуйста, нажмите «Отправить логи».",
+          "logsClearedNote": "Логи очищены.",
+          "downloadTxt": "Скачать (.txt)",
+          "sendLogs": "Отправить логи",
+          "footerDefault": "Universal Survey Solver · Бесплатно и с открытым кодом",
+          "footerLatest": "Universal Survey Solver v{version} (последняя)",
+          "footerNewVersion": "Доступна новая версия v{version}",
+          "footerUpdateFailed": "Ошибка проверки обновлений ({error})",
+          "checkForUpdates": "Проверить обновления",
+          "trueAutoModalTitle": "Внимание: экспериментальный режим",
+          "trueAutoModalDescHtml": "<strong>Режим True Auto не идеален.</strong> Возможны ошибки, неожиданные редиректы, зависшие страницы или сбои закрытия вкладок в зависимости от провайдера. Следите за браузером во время работы.",
+          "enableTrueAutoCountdown": "Включить True Auto ({seconds}с)",
+          "enableTrueAuto": "Включить True Auto",
+          "cancel": "Отмена",
+          "sendLogsModalDesc": "Создаёт ссылку на ваши логи, чтобы её можно было скопировать или отправить по почте.",
+          "creatingShareUrl": "Создание ссылки…",
+          "shareUrlFailed": "Не удалось создать ссылку — нажмите «Повторить» или скачайте .txt",
+          "retry": "Повторить",
+          "copy": "Копировать",
+          "copiedCheck": "Скопировано ✓",
+          "emailShareGmail": "Отправить ссылку (Gmail)",
+          "copyShareUrl": "Копировать ссылку",
+          "emailDefaultApp": "Отправить через почтовый клиент",
+          "close": "Закрыть"
+        },
+        "zh": {
+          "pageTitle": "Universal Survey Solver — 控制台",
+          "pageDesc": "Universal Survey Solver 快捷控制面板：管理 Google Gemini API 密钥、打开 gain.gg/surveys 并配置可选设置。",
+          "skipToSetup": "跳转到设置",
+          "langLabel": "语言",
+          "langAria": "切换语言",
+          "themeAria": "切换浅色或深色主题",
+          "bridgeConnecting": "连接中…",
+          "bridgeConnected": "已连接 · v{version}",
+          "bridgeNotInstalled": "未安装",
+          "updatesBtn": "更新",
+          "updatesTitle": "在 Greasy Fork 检查更新",
+          "updatesChecking": "检查中…",
+          "updatesUpToDate": "已是最新",
+          "updateAvailable": "有可用更新",
+          "updateToVersion": "更新至 v{version}",
+          "heroWelcome": "欢迎，{name}。",
+          "sampleAnonTooltip": "示例资料（非真实姓名）",
+          "heroSubtitleHtml": "快捷管理您的 API 密钥、<strong>gain.gg/surveys</strong> 以及可选设置。",
+          "notInstalledHtml": "<strong>尚未检测到脚本。</strong>请先安装 Tampermonkey 和本脚本，然后刷新此页面即可一键保存密钥。",
+          "installScript": "安装脚本",
+          "apiKeyTitle": "Gemini API 密钥",
+          "keyMissing": "未配置",
+          "keySavedBadge": "已保存",
+          "step1SubMissing": "在下方粘贴免费的 Google Gemini API 密钥即可开始使用。",
+          "step1SubConnectedMasked": "已连接（{masked}）· 本地存储",
+          "step1SubConnected": "已连接 · 本地存储在 Tampermonkey 中",
+          "rateLimits": "速率限制",
+          "editKey": "编辑密钥",
+          "done": "完成",
+          "yourApiKey": "您的 Gemini API 密钥",
+          "keyStoredLocal": "本地保存在 Tampermonkey 中",
+          "keySavedStatus": "密钥已保存（{masked}）",
+          "keyClearedStatus": "已清除保存的密钥",
+          "keyInvalidInput": "请先粘贴有效的 Google AI Studio 密钥",
+          "keyScriptMissing": "未检测到脚本 — 安装后请刷新页面，或使用 Tampermonkey 菜单",
+          "keyInvalidGeneric": "无效的 API 密钥",
+          "keyPlaceholder": "在此粘贴您的密钥…",
+          "keyPlaceholderSaved": "已保存：{masked}（粘贴新密钥可替换）",
+          "showApiKey": "显示 API 密钥",
+          "hideApiKey": "隐藏 API 密钥",
+          "saveKey": "保存密钥",
+          "savedCheck": "已保存 ✓",
+          "clear": "清除",
+          "getFreeKey": "获取免费密钥",
+          "recommendedSiteAria": "推荐的问卷网站",
+          "recommendedSiteTag": "推荐网站",
+          "launchDesc": "在问卷墙打开一份问卷并开启 Auto-Farm。",
+          "openGainBtn": "打开 gain.gg/surveys",
+          "optionalSettings": "可选设置",
+          "savedProfileTitle": "已保存资料",
+          "optionalBadge": "可选",
+          "activeBadge": "已启用",
+          "profileDefaultSub": "保存出生日期、邮编和职业信息，避免年龄与问卷回答自相矛盾。",
+          "profileActiveFallback": "资料已保存并用于您的问卷。",
+          "profilePrivacyHtml": "<strong>隐私说明：</strong>这些信息仅保存在您的浏览器本地，<strong>仅用于个性化回答问卷并减少被筛出</strong>。无需填写真实信息——可以使用虚构角色或点击<strong>填入示例</strong>。",
+          "profileFieldHint": "按需填写（或点击填入示例）",
+          "profileSavedLocal": "保存在浏览器本地",
+          "profileSynced": "已与脚本同步",
+          "profileSampleFilled": "已填入示例 — 点击保存资料即可生效",
+          "profileSavedBrowserOnly": "已保存到浏览器（连接脚本后同步）",
+          "profileCleared": "资料已清除",
+          "profNameLabel": "姓名",
+          "profEmailLabel": "电子邮箱",
+          "profDobLabel": "出生日期",
+          "profAgeReadout": "年龄：{age}",
+          "profGenderLabel": "性别",
+          "optAuto": "自动",
+          "optMale": "男",
+          "optFemale": "女",
+          "optNonBinary": "非二元性别",
+          "profZipLabel": "邮政编码",
+          "profLocationLabel": "城市，州/省",
+          "profJobLabel": "职业 / 状态",
+          "profIncomeLabel": "家庭收入",
+          "profHouseholdLabel": "家庭与子女",
+          "profPoliticsLabel": "政治倾向",
+          "optModerate": "温和派",
+          "optSomewhatLiberal": "偏自由派",
+          "optSomewhatConservative": "偏保守派",
+          "optLiberal": "自由派",
+          "optConservative": "保守派",
+          "optIndependent": "独立派",
+          "profNotesLabel": "补充说明（学历、流媒体、车辆等）",
+          "saveProfile": "保存资料",
+          "fillSample": "填入示例",
+          "trueAutoTitle": "True Auto 全自动模式",
+          "trueAutoToggleAria": "切换 True Auto 全自动模式",
+          "stateOn": "开启",
+          "stateOff": "关闭",
+          "trueAutoDefaultNote": "完成问卷后安全停止。开启后将在 gain.gg/surveys 自动选择下一份问卷。",
+          "trueAutoOnNote": "已开启（{status}）— 返回 gain.gg/surveys 时将自动选择下一份问卷。",
+          "trueAutoOffNote": "已关闭（{status}）— 完成问卷后安全停止，不会自动开始下一份。",
+          "pauseCaptchaTitle": "遇到验证码时暂停",
+          "pauseCaptchaToggleAria": "切换遇到验证码时暂停",
+          "pauseCaptchaDefaultNote": "遇到验证码时暂停，您手动完成后自动继续。关闭则直接关闭验证码标签页并返回 gain.gg/surveys。",
+          "pauseCaptchaOnNote": "已开启（{status}）— 遇到验证码时暂停而不关闭标签页，完成后自动继续。",
+          "pauseCaptchaOffNote": "已关闭（{status}）— 关闭验证码标签页并返回 gain.gg/surveys。",
+          "statusSyncing": "同步中…",
+          "statusSavedLocally": "已本地保存",
+          "statusSynced": "已同步",
+          "logsTitle": "AI 回退日志",
+          "logsSavedCount": "已保存 {count} 条",
+          "logsEmptyNote": "当 AI 协助处理卡住的页面时会本地保存，可下载或生成链接分享。",
+          "logsHasItemsNote": "已保存 {count} 条。这些日志对开发改进帮助极大，欢迎点击“发送日志”。",
+          "logsClearedNote": "日志已清除。",
+          "downloadTxt": "下载 (.txt)",
+          "sendLogs": "发送日志",
+          "footerDefault": "Universal Survey Solver · 免费开源",
+          "footerLatest": "Universal Survey Solver v{version}（最新版）",
+          "footerNewVersion": "发现新版本 v{version}",
+          "footerUpdateFailed": "检查更新失败（{error}）",
+          "checkForUpdates": "检查更新",
+          "trueAutoModalTitle": "注意：实验性模式",
+          "trueAutoModalDescHtml": "<strong>True Auto 模式并非完美。</strong>开启后可能因不同问卷平台出现异常跳转、页面卡住或标签页关闭问题，运行时请留意浏览器状态。",
+          "enableTrueAutoCountdown": "启用 True Auto（{seconds}秒）",
+          "enableTrueAuto": "启用 True Auto",
+          "cancel": "取消",
+          "sendLogsModalDesc": "为您的日志生成分享链接，方便复制或通过邮件发送。",
+          "creatingShareUrl": "正在生成分享链接…",
+          "shareUrlFailed": "无法生成分享链接 — 请点击重试或下载 .txt",
+          "retry": "重试",
+          "copy": "复制",
+          "copiedCheck": "已复制 ✓",
+          "emailShareGmail": "通过 Gmail 发送链接",
+          "copyShareUrl": "复制分享链接",
+          "emailDefaultApp": "使用默认邮件应用发送",
+          "close": "关闭"
+        },
+        "ja": {
+          "pageTitle": "Universal Survey Solver — ダッシュボード",
+          "pageDesc": "Universal Survey Solver のクイック操作画面：Google Gemini API キーの管理、gain.gg/surveys の起動、オプション設定を行えます。",
+          "skipToSetup": "設定へスキップ",
+          "langLabel": "言語",
+          "langAria": "言語を変更",
+          "themeAria": "ライト・ダークテーマを切り替え",
+          "bridgeConnecting": "接続中…",
+          "bridgeConnected": "接続済み · v{version}",
+          "bridgeNotInstalled": "未インストール",
+          "updatesBtn": "更新",
+          "updatesTitle": "Greasy Fork で更新を確認",
+          "updatesChecking": "確認中…",
+          "updatesUpToDate": "最新です",
+          "updateAvailable": "更新があります",
+          "updateToVersion": "v{version} に更新",
+          "heroWelcome": "ようこそ、{name}さん。",
+          "sampleAnonTooltip": "サンプルプロフィール（本名ではありません）",
+          "heroSubtitleHtml": "API キー、<strong>gain.gg/surveys</strong>、オプション設定のクイック操作。",
+          "notInstalledHtml": "<strong>スクリプトがまだ検出されていません。</strong>先に Tampermonkey とスクリプトをインストールし、このページを再読み込みするとワンクリックでキーを保存できます。",
+          "installScript": "スクリプトをインストール",
+          "apiKeyTitle": "Gemini API キー",
+          "keyMissing": "未設定",
+          "keySavedBadge": "保存済み",
+          "step1SubMissing": "無料の Google Gemini API キーを下に貼り付けて開始します。",
+          "step1SubConnectedMasked": "接続済み（{masked}）· ローカル保存",
+          "step1SubConnected": "接続済み · Tampermonkey にローカル保存",
+          "rateLimits": "レート制限",
+          "editKey": "キーを編集",
+          "done": "完了",
+          "yourApiKey": "Gemini API キー",
+          "keyStoredLocal": "Tampermonkey にローカル保存",
+          "keySavedStatus": "キーを保存しました（{masked}）",
+          "keyClearedStatus": "保存済みキーを削除しました",
+          "keyInvalidInput": "有効な Google AI Studio のキーを貼り付けてください",
+          "keyScriptMissing": "スクリプト未検出 — インストール後に再読み込みするか Tampermonkey メニューを使用してください",
+          "keyInvalidGeneric": "無効な API キーです",
+          "keyPlaceholder": "ここにキーを貼り付け…",
+          "keyPlaceholderSaved": "保存済み: {masked}（新しいキーで上書き可能）",
+          "showApiKey": "API キーを表示",
+          "hideApiKey": "API キーを隠す",
+          "saveKey": "保存",
+          "savedCheck": "保存済み ✓",
+          "clear": "クリア",
+          "getFreeKey": "無料キーを取得",
+          "recommendedSiteAria": "おすすめのアンケートサイト",
+          "recommendedSiteTag": "おすすめサイト",
+          "launchDesc": "一覧からアンケートを開き、Auto-Farm をオンにします。",
+          "openGainBtn": "gain.gg/surveys を開く",
+          "optionalSettings": "オプション設定",
+          "savedProfileTitle": "保存プロフィール",
+          "optionalBadge": "任意",
+          "activeBadge": "有効",
+          "profileDefaultSub": "生年月日・郵便番号・職業を保存しておくと、年齢や回答の矛盾を防げます。",
+          "profileActiveFallback": "プロフィールは保存され、アンケートで有効です。",
+          "profilePrivacyHtml": "<strong>プライバシーについて：</strong>この情報はブラウザ内にのみ保存され、<strong>回答の一貫性を保ちスクリーニング落ちを防ぐ目的のみ</strong>に使用されます。本名である必要はありません。架空のプロフィールや<strong>サンプル入力</strong>も利用できます。",
+          "profileFieldHint": "必要な項目を入力（またはサンプル入力をクリック）",
+          "profileSavedLocal": "ブラウザにローカル保存",
+          "profileSynced": "スクリプトと同期済み",
+          "profileSampleFilled": "サンプルを入力しました — 保存を押して適用",
+          "profileSavedBrowserOnly": "ブラウザに保存済み（スクリプト接続で同期）",
+          "profileCleared": "プロフィールを削除しました",
+          "profNameLabel": "氏名",
+          "profEmailLabel": "メールアドレス",
+          "profDobLabel": "生年月日",
+          "profAgeReadout": "年齢: {age}",
+          "profGenderLabel": "性別",
+          "optAuto": "自動",
+          "optMale": "男性",
+          "optFemale": "女性",
+          "optNonBinary": "ノンバイナリー",
+          "profZipLabel": "郵便番号",
+          "profLocationLabel": "都市・州",
+          "profJobLabel": "職業 / ステータス",
+          "profIncomeLabel": "世帯年収",
+          "profHouseholdLabel": "世帯構成・子ども",
+          "profPoliticsLabel": "政治的立場",
+          "optModerate": "中道",
+          "optSomewhatLiberal": "ややリベラル",
+          "optSomewhatConservative": "やや保守",
+          "optLiberal": "リベラル",
+          "optConservative": "保守",
+          "optIndependent": "無党派",
+          "profNotesLabel": "補足メモ（学歴・動画サービス・車など）",
+          "saveProfile": "プロフィールを保存",
+          "fillSample": "サンプル入力",
+          "trueAutoTitle": "True Auto モード",
+          "trueAutoToggleAria": "True Auto モードを切り替え",
+          "stateOn": "オン",
+          "stateOff": "オフ",
+          "trueAutoDefaultNote": "アンケート終了時に安全に停止します。オンにすると gain.gg/surveys で次のアンケートを自動選択します。",
+          "trueAutoOnNote": "オン（{status}）— gain.gg/surveys に戻ると次のアンケートを自動選択します。",
+          "trueAutoOffNote": "オフ（{status}）— アンケート終了時に安全に停止し、次のアンケートは開きません。",
+          "pauseCaptchaTitle": "CAPTCHA で一時停止",
+          "pauseCaptchaToggleAria": "CAPTCHA で一時停止を切り替え",
+          "pauseCaptchaDefaultNote": "CAPTCHA 表示時に一時停止し、解決後に自動再開します。オフにするとタブを閉じて gain.gg/surveys に戻ります。",
+          "pauseCaptchaOnNote": "オン（{status}）— タブを閉じずに CAPTCHA で一時停止し、解決後に自動再開します。",
+          "pauseCaptchaOffNote": "オフ（{status}）— CAPTCHA のタブを閉じて gain.gg/surveys に戻ります。",
+          "statusSyncing": "同期中…",
+          "statusSavedLocally": "ローカル保存済み",
+          "statusSynced": "同期済み",
+          "logsTitle": "AI フォールバックログ",
+          "logsSavedCount": "{count} 件保存済み",
+          "logsEmptyNote": "AI が詰まったページを支援した際にローカル保存されます。ダウンロードや URL 共有が可能です。",
+          "logsHasItemsNote": "{count} 件保存済み。開発改善に大変役立ちますので、よろしければ「ログを送信」をご利用ください。",
+          "logsClearedNote": "ログを削除しました。",
+          "downloadTxt": "ダウンロード (.txt)",
+          "sendLogs": "ログを送信",
+          "footerDefault": "Universal Survey Solver · 無料・オープンソース",
+          "footerLatest": "Universal Survey Solver v{version}（最新）",
+          "footerNewVersion": "新バージョン v{version} が利用可能です",
+          "footerUpdateFailed": "更新確認に失敗しました（{error}）",
+          "checkForUpdates": "更新を確認",
+          "trueAutoModalTitle": "注意：実験的モード",
+          "trueAutoModalDescHtml": "<strong>True Auto モードは完全ではありません。</strong>アンケート提供元によっては不具合、予期しないリダイレクト、ページ停止、タブ閉鎖の問題が発生する可能性があります。実行中はブラウザにご注意ください。",
+          "enableTrueAutoCountdown": "True Auto を有効化（{seconds}秒）",
+          "enableTrueAuto": "True Auto を有効化",
+          "cancel": "キャンセル",
+          "sendLogsModalDesc": "ログの共有 URL を作成し、コピーまたはメール送信できます。",
+          "creatingShareUrl": "共有 URL を作成中…",
+          "shareUrlFailed": "共有 URL を作成できませんでした — 再試行するか .txt をダウンロードしてください",
+          "retry": "再試行",
+          "copy": "コピー",
+          "copiedCheck": "コピー済み ✓",
+          "emailShareGmail": "共有 URL を送信 (Gmail)",
+          "copyShareUrl": "共有 URL をコピー",
+          "emailDefaultApp": "標準メールアプリで送信",
+          "close": "閉じる"
+        }
+      };
+
+      function detectInitialLang() {
+        try {
+          const saved = localStorage.getItem(LANG_LS_KEY);
+          if (saved && Object.prototype.hasOwnProperty.call(I18N, saved)) return saved;
+        } catch (e) {}
+        try {
+          const langs = (navigator.languages && navigator.languages.length) ? navigator.languages : [navigator.language || 'en'];
+          for (const raw of langs) {
+            const base = String(raw || '').toLowerCase().split('-')[0];
+            if (Object.prototype.hasOwnProperty.call(I18N, base)) return base;
+          }
+        } catch (e) {}
+        return 'en';
+      }
+
+      let currentLang = detectInitialLang();
+
+      function t(key, vars) {
+        const dict = I18N[currentLang] || I18N.en;
+        let str = Object.prototype.hasOwnProperty.call(dict, key) ? dict[key] : (I18N.en[key] ?? key);
+        if (vars && typeof vars === 'object') {
+          for (const [k, v] of Object.entries(vars)) {
+            str = str.replace(new RegExp('\\{' + k + '\\}', 'g'), String(v ?? ''));
+          }
+        }
+        return str;
+      }
+
       const rootEl = document.documentElement;
+      const metaDescEl = document.querySelector('meta[name="description"]');
       const themeToggleBtn = document.getElementById('themeToggleBtn');
       const sunIcon = document.getElementById('sunIcon');
       const moonIcon = document.getElementById('moonIcon');
+
+      const langPicker = document.getElementById('langPicker');
+      const langToggleBtn = document.getElementById('langToggleBtn');
+      const langCodeLabel = document.getElementById('langCodeLabel');
+      const langMenu = document.getElementById('langMenu');
 
       const bridgeChip = document.getElementById('bridgeChip');
       const bridgeText = document.getElementById('bridgeText');
@@ -1942,19 +3138,55 @@
       const updateStatusText = document.getElementById('updateStatusText');
 
       let bridgeConnected = false;
+      let bridgeStatusMode = 'connecting';
       let hasSavedKey = false;
       let savedMaskedKey = '';
       let keyEditorManualOpen = false;
+      let keyNoteState = { key: 'keyStoredLocal', vars: null, tone: 'neutral', raw: '' };
+      let profileNoteState = { key: 'profileSavedLocal', vars: null, tone: 'neutral' };
+      let trueAutoEnabled = false;
+      let trueAutoNoteMode = '';
+      let pauseCaptchaEnabled = true;
+      let pauseCaptchaNoteMode = '';
+      let trueAutoModalRemaining = 0;
+      let logsClearedNotice = false;
+      let sendLinksReady = false;
+      let pasteStatusMode = 'creating';
+      let lastUpdateDetail = null;
+
+      function syncBridgeText() {
+        if (!bridgeText) return;
+        if (bridgeStatusMode === 'connected') {
+          bridgeText.textContent = t('bridgeConnected', { version: installedScriptVersion || '1.1.44' });
+        } else if (bridgeStatusMode === 'not_installed') {
+          bridgeText.textContent = t('bridgeNotInstalled');
+        } else {
+          bridgeText.textContent = t('bridgeConnecting');
+        }
+      }
+
+      function syncVisButtonAria() {
+        const showing = apiKeyInput && apiKeyInput.type === 'text';
+        if (toggleVisBtn) {
+          toggleVisBtn.setAttribute('aria-pressed', String(showing));
+          toggleVisBtn.setAttribute('aria-label', t(showing ? 'hideApiKey' : 'showApiKey'));
+        }
+      }
 
       function syncApiKeyUI() {
         if (compactKeyBadge) {
-          compactKeyBadge.textContent = hasSavedKey ? 'Saved' : 'Missing';
+          compactKeyBadge.textContent = t(hasSavedKey ? 'keySavedBadge' : 'keyMissing');
           compactKeyBadge.classList.toggle('is-neutral', !hasSavedKey);
         }
         if (step1Subtitle) {
           step1Subtitle.textContent = hasSavedKey
-            ? (savedMaskedKey ? `Connected (${savedMaskedKey}) · stored locally` : 'Connected · stored locally in Tampermonkey')
-            : 'Paste your free Google Gemini API key below to get started.';
+            ? (savedMaskedKey ? t('step1SubConnectedMasked', { masked: savedMaskedKey }) : t('step1SubConnected'))
+            : t('step1SubMissing');
+        }
+        if (apiKeyInput) {
+          apiKeyInput.placeholder = hasSavedKey && savedMaskedKey
+            ? t('keyPlaceholderSaved', { masked: savedMaskedKey })
+            : t('keyPlaceholder');
         }
         // Automatically expand the key popout whenever no key is saved; otherwise follow Edit Key toggle
         const showEditor = !hasSavedKey || keyEditorManualOpen;
@@ -1965,8 +3197,9 @@
         if (toggleKeyEditorBtn) {
           toggleKeyEditorBtn.classList.toggle('is-hidden', !hasSavedKey);
           toggleKeyEditorBtn.setAttribute('aria-expanded', String(showEditor));
-          toggleKeyEditorBtn.textContent = showEditor ? 'Done' : 'Edit Key';
+          toggleKeyEditorBtn.textContent = t(showEditor ? 'done' : 'editKey');
         }
+        syncVisButtonAria();
       }
 
       if (toggleKeyEditorBtn) {
@@ -2027,31 +3260,35 @@
       toggleVisBtn.addEventListener('click', () => {
         const show = apiKeyInput.type === 'password';
         apiKeyInput.type = show ? 'text' : 'password';
-        toggleVisBtn.setAttribute('aria-pressed', String(show));
-        toggleVisBtn.setAttribute('aria-label', show ? 'Hide API key' : 'Show API key');
+        syncVisButtonAria();
       });
 
-      function setKeyMessage(text, tone) {
-        keyStatusNote.textContent = text;
-        keyStatusNote.className = tone === 'ok'
+      function renderKeyMessage() {
+        keyStatusNote.textContent = keyNoteState.raw ? keyNoteState.raw : t(keyNoteState.key, keyNoteState.vars);
+        keyStatusNote.className = keyNoteState.tone === 'ok'
           ? 'field-status is-ok'
-          : tone === 'err'
+          : keyNoteState.tone === 'err'
             ? 'field-status is-err'
             : 'field-status';
+      }
+
+      function setKeyMessage(key, tone, vars, rawOverride) {
+        keyNoteState = { key: key || 'keyStoredLocal', vars: vars || null, tone: tone || 'neutral', raw: rawOverride || '' };
+        renderKeyMessage();
       }
 
       apiKeyForm.addEventListener('submit', (e) => {
         e.preventDefault();
         const raw = apiKeyInput.value.trim();
         if (!raw || raw.length < 15) {
-          setKeyMessage('Paste a valid Google AI Studio key first', 'err');
+          setKeyMessage('keyInvalidInput', 'err');
           apiKeyInput.focus();
           return;
         }
         if (bridgeConnected) {
           window.dispatchEvent(new CustomEvent('gt:save-api-key', { detail: { apiKey: raw } }));
         } else {
-          setKeyMessage('Script not detected — refresh after installing, or use the Tampermonkey menu', 'err');
+          setKeyMessage('keyScriptMissing', 'err');
         }
       });
 
@@ -2062,18 +3299,26 @@
         savedMaskedKey = '';
         keyEditorManualOpen = false;
         apiKeyInput.value = '';
-        apiKeyInput.placeholder = 'Paste your key here…';
         clearKeyBtn.classList.add('is-hidden');
-        setKeyMessage('Saved key cleared', 'neutral');
+        setKeyMessage('keyClearedStatus', 'neutral');
         syncApiKeyUI();
       });
 
       // True Auto Toggle
       const TRUE_AUTO_LS_KEY = 'gt_welcome_true_auto_v1';
-      function renderTrueAutoUI(enabled, noteSuffix) {
+      function getStatusModeLabel(mode) {
+        if (mode === 'syncing') return t('statusSyncing');
+        if (mode === 'local') return t('statusSavedLocally');
+        if (mode === 'synced') return t('statusSynced');
+        return '';
+      }
+
+      function renderTrueAutoUI(enabled, mode) {
         const on = Boolean(enabled);
+        trueAutoEnabled = on;
+        if (mode !== undefined) trueAutoNoteMode = mode;
         trueAutoToggle.setAttribute('aria-checked', String(on));
-        trueAutoStateBadge.textContent = on ? 'ON' : 'OFF';
+        trueAutoStateBadge.textContent = t(on ? 'stateOn' : 'stateOff');
         trueAutoStateBadge.classList.toggle('is-neutral', !on);
         if (pauseCaptchaCard) {
           pauseCaptchaCard.classList.toggle('is-open', on);
@@ -2082,15 +3327,16 @@
         if (pauseCaptchaToggle) {
           pauseCaptchaToggle.tabIndex = on ? 0 : -1;
         }
-        if (noteSuffix) {
-          trueAutoNote.textContent = on
-            ? `On (${noteSuffix}) — returning to gain.gg/surveys will automatically pick the next survey.`
-            : `Off (${noteSuffix}) — stops safely when you finish a survey without launching another one.`;
+        const statusLabel = getStatusModeLabel(trueAutoNoteMode);
+        if (statusLabel) {
+          trueAutoNote.textContent = t(on ? 'trueAutoOnNote' : 'trueAutoOffNote', { status: statusLabel });
+        } else {
+          trueAutoNote.textContent = t('trueAutoDefaultNote');
         }
       }
 
       try {
-        renderTrueAutoUI(localStorage.getItem(TRUE_AUTO_LS_KEY) === '1');
+        renderTrueAutoUI(localStorage.getItem(TRUE_AUTO_LS_KEY) === '1', '');
       } catch (e) {}
 
       let trueAutoCountdownTimer = null;
@@ -2098,10 +3344,17 @@
       function applyTrueAutoState(enabled) {
         const next = Boolean(enabled);
         try { localStorage.setItem(TRUE_AUTO_LS_KEY, next ? '1' : '0'); } catch (e) {}
-        renderTrueAutoUI(next, bridgeConnected ? 'syncing…' : 'saved locally');
+        renderTrueAutoUI(next, bridgeConnected ? 'syncing' : 'local');
         if (bridgeConnected) {
           window.dispatchEvent(new CustomEvent('gt:set-true-auto', { detail: { enabled: next } }));
         }
+      }
+
+      function syncTrueAutoConfirmLabel() {
+        if (!trueAutoConfirmBtn) return;
+        trueAutoConfirmBtn.textContent = trueAutoModalRemaining > 0
+          ? t('enableTrueAutoCountdown', { seconds: trueAutoModalRemaining })
+          : t('enableTrueAuto');
       }
 
       function closeTrueAutoModal(restoreFocus) {
@@ -2109,6 +3362,7 @@
           clearInterval(trueAutoCountdownTimer);
           trueAutoCountdownTimer = null;
         }
+        trueAutoModalRemaining = 0;
         if (trueAutoModal) {
           trueAutoModal.classList.remove('is-open');
           trueAutoModal.setAttribute('aria-hidden', 'true');
@@ -2127,22 +3381,23 @@
           clearInterval(trueAutoCountdownTimer);
           trueAutoCountdownTimer = null;
         }
-        let remaining = 3;
+        trueAutoModalRemaining = 3;
         trueAutoConfirmBtn.disabled = true;
-        trueAutoConfirmBtn.textContent = `Enable True Auto (${remaining}s)`;
+        syncTrueAutoConfirmLabel();
         trueAutoModal.classList.add('is-open');
         trueAutoModal.setAttribute('aria-hidden', 'false');
         if (trueAutoCancelBtn) trueAutoCancelBtn.focus();
 
         trueAutoCountdownTimer = setInterval(() => {
-          remaining -= 1;
-          if (remaining > 0) {
-            trueAutoConfirmBtn.textContent = `Enable True Auto (${remaining}s)`;
+          trueAutoModalRemaining -= 1;
+          if (trueAutoModalRemaining > 0) {
+            syncTrueAutoConfirmLabel();
           } else {
             clearInterval(trueAutoCountdownTimer);
             trueAutoCountdownTimer = null;
+            trueAutoModalRemaining = 0;
             trueAutoConfirmBtn.disabled = false;
-            trueAutoConfirmBtn.textContent = 'Enable True Auto';
+            syncTrueAutoConfirmLabel();
           }
         }, 1000);
       }
@@ -2182,32 +3437,37 @@
 
       // Pause on CAPTCHA Toggle (ON by default; only applies when True Auto is ON)
       const PAUSE_CAPTCHA_LS_KEY = 'gt_welcome_pause_captcha_v1';
-      function renderPauseCaptchaUI(enabled, noteSuffix) {
+      function renderPauseCaptchaUI(enabled, mode) {
         const on = Boolean(enabled);
+        pauseCaptchaEnabled = on;
+        if (mode !== undefined) pauseCaptchaNoteMode = mode;
         if (pauseCaptchaToggle) pauseCaptchaToggle.setAttribute('aria-checked', String(on));
         if (pauseCaptchaStateBadge) {
-          pauseCaptchaStateBadge.textContent = on ? 'ON' : 'OFF';
+          pauseCaptchaStateBadge.textContent = t(on ? 'stateOn' : 'stateOff');
           pauseCaptchaStateBadge.classList.toggle('is-neutral', !on);
         }
-        if (pauseCaptchaNote && noteSuffix) {
-          pauseCaptchaNote.textContent = on
-            ? `On (${noteSuffix}) — pauses at CAPTCHAs without closing the tab and auto-resumes after you solve it.`
-            : `Off (${noteSuffix}) — closes CAPTCHA tabs and returns to gain.gg/surveys.`;
+        if (pauseCaptchaNote) {
+          const statusLabel = getStatusModeLabel(pauseCaptchaNoteMode);
+          if (statusLabel) {
+            pauseCaptchaNote.textContent = t(on ? 'pauseCaptchaOnNote' : 'pauseCaptchaOffNote', { status: statusLabel });
+          } else {
+            pauseCaptchaNote.textContent = t('pauseCaptchaDefaultNote');
+          }
         }
       }
 
       try {
         const storedPauseCaptcha = localStorage.getItem(PAUSE_CAPTCHA_LS_KEY);
-        renderPauseCaptchaUI(storedPauseCaptcha === null ? true : storedPauseCaptcha !== '0');
+        renderPauseCaptchaUI(storedPauseCaptcha === null ? true : storedPauseCaptcha !== '0', '');
       } catch (e) {
-        renderPauseCaptchaUI(true);
+        renderPauseCaptchaUI(true, '');
       }
 
       if (pauseCaptchaToggle) {
         pauseCaptchaToggle.addEventListener('click', () => {
           const next = pauseCaptchaToggle.getAttribute('aria-checked') !== 'true';
           try { localStorage.setItem(PAUSE_CAPTCHA_LS_KEY, next ? '1' : '0'); } catch (e) {}
-          renderPauseCaptchaUI(next, bridgeConnected ? 'syncing…' : 'saved locally');
+          renderPauseCaptchaUI(next, bridgeConnected ? 'syncing' : 'local');
           if (bridgeConnected) {
             window.dispatchEvent(new CustomEvent('gt:set-pause-on-captcha', { detail: { enabled: next } }));
           }
@@ -2231,8 +3491,12 @@
       function buildLogEmailPayload(pasteUrl, count) {
         const subject = `Universal Survey Solver - AI Fallback Logs (${count})`;
         const body = pasteUrl
-          ? `Universal Survey Solver - AI Fallback Logs (${count} ${count === 1 ? 'event' : 'events'})\n\nLogs URL: ${pasteUrl}`
-          : `Universal Survey Solver - AI Fallback Logs (${count} ${count === 1 ? 'event' : 'events'})\n\n(Please attach the downloaded survey-solver-selfheal-log.txt file.)`;
+          ? `Universal Survey Solver - AI Fallback Logs (${count} ${count === 1 ? 'event' : 'events'})
+
+Logs URL: ${pasteUrl}`
+          : `Universal Survey Solver - AI Fallback Logs (${count} ${count === 1 ? 'event' : 'events'})
+
+(Please attach the downloaded survey-solver-selfheal-log.txt file.)`;
         return { subject, body };
       }
 
@@ -2246,7 +3510,19 @@
         return `mailto:${FALLBACK_LOG_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
       }
 
+      function syncPasteStatusText() {
+        if (!pasteLinkStatus) return;
+        if (pasteStatusMode === 'ready' && cachedPasteUrl) {
+          pasteLinkStatus.textContent = cachedPasteUrl;
+        } else if (pasteStatusMode === 'error') {
+          pasteLinkStatus.textContent = t('shareUrlFailed');
+        } else {
+          pasteLinkStatus.textContent = t('creatingShareUrl');
+        }
+      }
+
       function setSendLinksState(ready, pasteUrl) {
+        sendLinksReady = Boolean(ready);
         const count = cachedSelfHealLogCount;
         const gmailHref = buildLogsGmailHref(pasteUrl, count);
         const mailtoHref = buildLogsMailtoHref(pasteUrl, count);
@@ -2254,7 +3530,7 @@
           openGmailLogsLink.href = gmailHref;
           openGmailLogsLink.classList.toggle('is-disabled', !ready);
           openGmailLogsLink.setAttribute('aria-disabled', String(!ready));
-          openGmailLogsLink.textContent = ready ? 'Email Share URL (Gmail)' : 'Creating share URL…';
+          openGmailLogsLink.textContent = t(ready ? 'emailShareGmail' : 'creatingShareUrl');
         }
         if (copyPasteUrlBtn) {
           copyPasteUrlBtn.disabled = !(ready && Boolean(pasteUrl));
@@ -2311,7 +3587,8 @@
       async function startPasteUploadForModal() {
         const curSig = getLogTextSignature(cachedSelfHealLogText, cachedSelfHealLogCount);
         if (cachedPasteUrl && cachedPasteSig === curSig) {
-          if (pasteLinkStatus) pasteLinkStatus.textContent = cachedPasteUrl;
+          pasteStatusMode = 'ready';
+          syncPasteStatusText();
           if (retryPasteUploadBtn) retryPasteUploadBtn.classList.add('is-hidden');
           setSendLinksState(true, cachedPasteUrl);
           return;
@@ -2319,7 +3596,8 @@
         if (pasteUploadInFlight) return;
         pasteUploadInFlight = true;
 
-        if (pasteLinkStatus) pasteLinkStatus.textContent = 'Creating share URL…';
+        pasteStatusMode = 'creating';
+        syncPasteStatusText();
         if (retryPasteUploadBtn) retryPasteUploadBtn.classList.add('is-hidden');
         setSendLinksState(false, '');
 
@@ -2327,11 +3605,13 @@
           const url = await uploadLogsDirectlyFromSite(cachedSelfHealLogText);
           cachedPasteUrl = url;
           cachedPasteSig = curSig;
-          if (pasteLinkStatus) pasteLinkStatus.textContent = cachedPasteUrl;
+          pasteStatusMode = 'ready';
+          syncPasteStatusText();
           if (retryPasteUploadBtn) retryPasteUploadBtn.classList.add('is-hidden');
           setSendLinksState(true, cachedPasteUrl);
         } catch (err) {
-          if (pasteLinkStatus) pasteLinkStatus.textContent = 'Could not create share URL — hit Retry or download .txt';
+          pasteStatusMode = 'error';
+          syncPasteStatusText();
           if (retryPasteUploadBtn) retryPasteUploadBtn.classList.remove('is-hidden');
           setSendLinksState(true, '');
         } finally {
@@ -2342,22 +3622,23 @@
       function renderSelfHealLogsUI(count, logText) {
         cachedSelfHealLogCount = Math.max(0, Number(count) || 0);
         cachedSelfHealLogText = typeof logText === 'string' ? logText : '';
+        if (cachedSelfHealLogCount > 0) logsClearedNotice = false;
         const newSig = getLogTextSignature(cachedSelfHealLogText, cachedSelfHealLogCount);
         if (newSig !== cachedPasteSig) {
           cachedPasteUrl = '';
           cachedPasteSig = '';
         }
         const hasLogs = cachedSelfHealLogCount > 0;
-        selfHealLogBadge.textContent = `${cachedSelfHealLogCount} saved`;
+        selfHealLogBadge.textContent = t('logsSavedCount', { count: cachedSelfHealLogCount });
         selfHealLogBadge.classList.toggle('is-neutral', !hasLogs);
         downloadLogsBtn.disabled = !hasLogs;
         if (emailLogsBtn) {
           emailLogsBtn.disabled = !hasLogs;
         }
         clearLogsBtn.classList.toggle('is-hidden', !hasLogs);
-        selfHealLogNote.textContent = hasLogs
-          ? `${cachedSelfHealLogCount} saved. These logs immensely help development, so please consider clicking Send Logs.`
-          : 'Saved locally when AI helps a stuck page. Can be downloaded or shared by URL.';
+        selfHealLogNote.textContent = logsClearedNotice
+          ? t('logsClearedNote')
+          : (hasLogs ? t('logsHasItemsNote', { count: cachedSelfHealLogCount }) : t('logsEmptyNote'));
       }
 
       function closeSendLogsModal(restoreFocus) {
@@ -2404,11 +3685,11 @@
         }
       });
 
-      async function copyTextWithFeedback(text, btn, defaultLabel) {
+      async function copyTextWithFeedback(text, btn, defaultKey) {
         try {
           await navigator.clipboard.writeText(text);
-          btn.textContent = 'Copied ✓';
-          setTimeout(() => { btn.textContent = defaultLabel; }, 1800);
+          btn.textContent = t('copiedCheck');
+          setTimeout(() => { btn.textContent = t(defaultKey); }, 1800);
         } catch (err) {
           const ta = document.createElement('textarea');
           ta.value = text;
@@ -2418,19 +3699,19 @@
           ta.select();
           try { document.execCommand('copy'); } catch (e2) {}
           ta.remove();
-          btn.textContent = 'Copied ✓';
-          setTimeout(() => { btn.textContent = defaultLabel; }, 1800);
+          btn.textContent = t('copiedCheck');
+          setTimeout(() => { btn.textContent = t(defaultKey); }, 1800);
         }
       }
 
       if (copyLogEmailBtn) {
-        copyLogEmailBtn.addEventListener('click', () => copyTextWithFeedback(FALLBACK_LOG_EMAIL, copyLogEmailBtn, 'Copy'));
+        copyLogEmailBtn.addEventListener('click', () => copyTextWithFeedback(FALLBACK_LOG_EMAIL, copyLogEmailBtn, 'copy'));
       }
 
       if (copyPasteUrlBtn) {
         copyPasteUrlBtn.addEventListener('click', () => {
           if (!cachedPasteUrl) return;
-          copyTextWithFeedback(cachedPasteUrl, copyPasteUrlBtn, 'Copy Share URL');
+          copyTextWithFeedback(cachedPasteUrl, copyPasteUrlBtn, 'copyShareUrl');
         });
       }
 
@@ -2484,13 +3765,18 @@
         return (age >= 0 && age <= 120) ? age : null;
       }
 
-      function setProfileMessage(text, tone) {
-        profileStatusNote.textContent = text;
-        profileStatusNote.className = tone === 'ok'
+      function renderProfileMessage() {
+        profileStatusNote.textContent = t(profileNoteState.key, profileNoteState.vars);
+        profileStatusNote.className = profileNoteState.tone === 'ok'
           ? 'field-status is-ok'
-          : tone === 'err'
+          : profileNoteState.tone === 'err'
             ? 'field-status is-err'
             : 'field-status';
+      }
+
+      function setProfileMessage(key, tone, vars) {
+        profileNoteState = { key: key || 'profileSavedLocal', vars: vars || null, tone: tone || 'neutral' };
+        renderProfileMessage();
       }
 
       function readProfileForm() {
@@ -2521,14 +3807,14 @@
       function syncProfileSummary(p = readProfileForm()) {
         const exactAge = computeAgeFromDob(p.dob);
         if (profDobAgeReadout) {
-          profDobAgeReadout.textContent = exactAge !== null ? `Age: ${exactAge}` : '';
+          profDobAgeReadout.textContent = exactAge !== null ? t('profAgeReadout', { age: exactAge }) : '';
         }
         const profileName = String(p?.name || '').trim();
         const isSampleProfile = Boolean(profileName) && SAMPLE_PERSONAS.some(
           (s) => s.name.toLowerCase() === profileName.toLowerCase()
         );
         if (heroHeading) {
-          heroHeading.textContent = profileName ? `Welcome, ${profileName}.` : DEFAULT_HERO_HEADING;
+          heroHeading.textContent = profileName ? t('heroWelcome', { name: profileName }) : DEFAULT_HERO_HEADING;
         }
         if (sampleAnonBadge) {
           sampleAnonBadge.classList.toggle('is-hidden', !isSampleProfile);
@@ -2536,13 +3822,13 @@
         const hasAny = Object.values(p).some(Boolean);
         clearProfileBtn.classList.toggle('is-hidden', !hasAny);
         if (hasAny) {
-          profileSummaryBadge.textContent = 'Active';
+          profileSummaryBadge.textContent = t('activeBadge');
           profileSummaryBadge.classList.remove('is-neutral');
-          profileSummarySub.textContent = summarizeProfile(p) || 'Profile saved and active for your surveys.';
+          profileSummarySub.textContent = summarizeProfile(p) || t('profileActiveFallback');
         } else {
-          profileSummaryBadge.textContent = 'Optional';
+          profileSummaryBadge.textContent = t('optionalBadge');
           profileSummaryBadge.classList.add('is-neutral');
-          profileSummarySub.textContent = 'Save a date of birth, ZIP code, and job so your age and answers never contradict each other.';
+          profileSummarySub.textContent = t('profileDefaultSub');
         }
         return hasAny;
       }
@@ -2571,7 +3857,7 @@
       sampleProfileBtn.addEventListener('click', () => {
         const pick = SAMPLE_PERSONAS[Math.floor(Math.random() * SAMPLE_PERSONAS.length)];
         fillProfileForm(pick);
-        setProfileMessage('Sample filled — click Save Profile to apply', 'neutral');
+        setProfileMessage('profileSampleFilled', 'neutral');
       });
 
       profileForm.addEventListener('submit', (e) => {
@@ -2582,7 +3868,7 @@
         if (bridgeConnected) {
           window.dispatchEvent(new CustomEvent('gt:save-profile', { detail: { profile: data } }));
         } else {
-          setProfileMessage(hasAny ? 'Saved in browser (connect script to sync)' : 'Profile cleared', hasAny ? 'ok' : 'neutral');
+          setProfileMessage(hasAny ? 'profileSavedBrowserOnly' : 'profileCleared', hasAny ? 'ok' : 'neutral');
         }
       });
 
@@ -2592,7 +3878,7 @@
         if (bridgeConnected) {
           window.dispatchEvent(new CustomEvent('gt:clear-profile'));
         }
-        setProfileMessage('Profile cleared', 'neutral');
+        setProfileMessage('profileCleared', 'neutral');
       });
 
       // Userscript Bridge & Update Checking
@@ -2616,10 +3902,11 @@
 
       function applyUpdateState(d) {
         if (!d) return;
+        lastUpdateDetail = Object.assign({}, d);
         clearTimeout(updateResetTimer);
         if (d.checking) {
           updateActionIcon.classList.add('is-spinning');
-          updateActionLabel.textContent = 'Checking…';
+          updateActionLabel.textContent = t('updatesChecking');
           updateActionBtn.classList.remove('is-hidden');
           installUpdateLink.classList.add('is-hidden');
           return;
@@ -2628,181 +3915,158 @@
         updateActionIcon.classList.remove('is-spinning');
 
         if (d.error) {
-          updateActionLabel.textContent = 'Updates';
+          updateActionLabel.textContent = t('updatesBtn');
           updateActionBtn.classList.remove('is-hidden');
           installUpdateLink.classList.add('is-hidden');
-          updateStatusText.textContent = `Update check failed (${d.error})`;
+          updateStatusText.textContent = t('footerUpdateFailed', { error: d.error });
           updateStatusText.classList.remove('update-ready-text');
           return;
         }
 
         if (d.hasUpdate && d.remoteVersion) {
           installUpdateLink.href = d.installUrl || GREASYFORK_USERJS_FALLBACK;
-          installUpdateLabel.textContent = `Update to v${d.remoteVersion}`;
+          installUpdateLabel.textContent = t('updateToVersion', { version: d.remoteVersion });
           installUpdateLink.classList.remove('is-hidden');
           updateActionBtn.classList.add('is-hidden');
-          updateStatusText.textContent = `New version v${d.remoteVersion} available`;
+          updateStatusText.textContent = t('footerNewVersion', { version: d.remoteVersion });
           updateStatusText.classList.add('update-ready-text');
         } else if (d.currentVersion) {
           installUpdateLink.classList.add('is-hidden');
           updateActionBtn.classList.remove('is-hidden');
-          updateActionLabel.textContent = d.manualResult ? 'Up to date' : 'Updates';
-          updateStatusText.textContent = `Universal Survey Solver v${d.currentVersion} (latest)`;
+          updateActionLabel.textContent = t(d.manualResult ? 'updatesUpToDate' : 'updatesBtn');
+          updateStatusText.textContent = t('footerLatest', { version: d.currentVersion });
           updateStatusText.classList.remove('update-ready-text');
           if (d.manualResult) {
             updateResetTimer = setTimeout(() => {
-              updateActionLabel.textContent = 'Updates';
+              if (lastUpdateDetail) lastUpdateDetail.manualResult = false;
+              updateActionLabel.textContent = t('updatesBtn');
             }, 3500);
           }
         }
       }
 
-      window.addEventListener('gt:bridge-status', (e) => {
-        const detail = e.detail || {};
-        if (!detail.installed) return;
-        bridgeConnected = true;
-        installedScriptVersion = String(detail.version || '1.1.44');
+      // Non-intrusive Client-Side Language Switcher
+      function buildLangMenu() {
+        if (!langMenu) return;
+        langMenu.replaceChildren();
+        for (const item of LANG_META) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'lang-option';
+          btn.setAttribute('role', 'menuitemradio');
+          btn.setAttribute('data-lang', item.code);
+          btn.setAttribute('aria-checked', String(item.code === currentLang));
 
-        notInstalledBanner.classList.add('is-hidden');
-        bridgeChip.classList.add('is-connected');
-        bridgeText.textContent = `Connected · v${installedScriptVersion}`;
-        updateActionBtn.classList.remove('is-hidden');
-        footerCheckUpdateBtn.classList.remove('is-hidden');
+          const nameSpan = document.createElement('span');
+          nameSpan.textContent = item.name;
 
-        applyUpdateState({
-          currentVersion: installedScriptVersion,
-          remoteVersion: detail.remoteVersion,
-          hasUpdate: detail.hasUpdate,
-          installUrl: detail.installUrl
-        });
-        if (!detail.hasUpdate) {
-          checkRemoteMetaDirectly(false);
-        }
+          const meta = document.createElement('span');
+          meta.className = 'lang-option-meta';
 
-        if (detail.hasSavedKey) {
-          hasSavedKey = true;
-          savedMaskedKey = detail.maskedKey || '';
-          clearKeyBtn.classList.remove('is-hidden');
-          apiKeyInput.placeholder = `Saved: ${detail.maskedKey} (paste new key to replace)`;
-          setKeyMessage(`Key saved (${detail.maskedKey})`, 'ok');
-        } else {
-          hasSavedKey = false;
-          savedMaskedKey = '';
-          clearKeyBtn.classList.add('is-hidden');
-          apiKeyInput.placeholder = 'Paste your key here…';
-          setKeyMessage('Stored locally in Tampermonkey', 'neutral');
-        }
+          const codeSpan = document.createElement('span');
+          codeSpan.className = 'lang-option-code';
+          codeSpan.textContent = item.short;
 
-        if (detail.profile && typeof detail.profile === 'object' && Object.values(detail.profile).some(Boolean)) {
-          fillProfileForm(detail.profile);
-          try { localStorage.setItem(PROFILE_LS_KEY, JSON.stringify(detail.profile)); } catch (err) {}
-          setProfileMessage('Synced with script', 'ok');
-        }
+          const checkSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+          checkSvg.setAttribute('width', '13');
+          checkSvg.setAttribute('height', '13');
+          checkSvg.setAttribute('viewBox', '0 0 24 24');
+          checkSvg.setAttribute('fill', 'none');
+          checkSvg.setAttribute('stroke', 'currentColor');
+          checkSvg.setAttribute('stroke-width', '2.4');
+          checkSvg.setAttribute('stroke-linecap', 'round');
+          checkSvg.setAttribute('stroke-linejoin', 'round');
+          checkSvg.setAttribute('aria-hidden', 'true');
+          checkSvg.setAttribute('class', 'lang-option-check');
+          const poly = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+          poly.setAttribute('points', '20 6 9 17 4 12');
+          checkSvg.appendChild(poly);
 
-        if (typeof detail.trueAuto === 'boolean') {
-          renderTrueAutoUI(detail.trueAuto, 'synced');
-        }
-        if (typeof detail.pauseOnCaptcha === 'boolean') {
-          try { localStorage.setItem(PAUSE_CAPTCHA_LS_KEY, detail.pauseOnCaptcha ? '1' : '0'); } catch (err) {}
-          renderPauseCaptchaUI(detail.pauseOnCaptcha, 'synced');
-        }
-        if (typeof detail.selfHealLogCount === 'number') {
-          renderSelfHealLogsUI(detail.selfHealLogCount, detail.selfHealLogText || '');
-        }
-        syncApiKeyUI();
-      });
-
-      window.addEventListener('gt:self-heal-logs-cleared', () => {
-        renderSelfHealLogsUI(0, '');
-        selfHealLogNote.textContent = 'Logs cleared.';
-      });
-
-      window.addEventListener('gt:true-auto-saved', (e) => {
-        const d = e.detail || {};
-        if (d.ok) renderTrueAutoUI(Boolean(d.enabled), 'synced');
-      });
-
-      window.addEventListener('gt:pause-on-captcha-saved', (e) => {
-        const d = e.detail || {};
-        if (d.ok) renderPauseCaptchaUI(Boolean(d.enabled), 'synced');
-      });
-
-      window.addEventListener('gt:profile-saved', (e) => {
-        const d = e.detail || {};
-        if (d.ok) {
-          setProfileMessage(d.compressed ? 'Synced with script' : 'Profile cleared', d.compressed ? 'ok' : 'neutral');
-          saveProfileBtn.textContent = 'Saved ✓';
-          setTimeout(() => { saveProfileBtn.textContent = 'Save Profile'; }, 1800);
-        }
-      });
-
-      window.addEventListener('gt:key-saved', (e) => {
-        const detail = e.detail || {};
-        if (detail.ok) {
-          hasSavedKey = true;
-          savedMaskedKey = detail.maskedKey || '';
-          keyEditorManualOpen = false;
-          apiKeyInput.value = '';
-          setKeyMessage(`Key saved (${detail.maskedKey})`, 'ok');
-          saveKeyBtn.textContent = 'Saved ✓';
-          setTimeout(() => { saveKeyBtn.textContent = 'Save Key'; }, 1800);
-          syncApiKeyUI();
-        } else {
-          setKeyMessage(detail.message || 'Invalid API key', 'err');
-        }
-      });
-
-      window.addEventListener('gt:update-status', (e) => {
-        const d = e.detail || {};
-        if (d.currentVersion) installedScriptVersion = String(d.currentVersion);
-        if (d.hasUpdate) applyUpdateState(d);
-      });
-
-      async function checkRemoteMetaDirectly(isManual) {
-        try {
-          const res = await fetch(`${GREASYFORK_META_URL}?_=${Date.now()}`, { cache: 'no-store' });
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const text = await res.text();
-          const m = text.match(/\/\/\s*@version\s+([^\s]+)/i);
-          const remoteVersion = m ? m[1].trim() : '';
-          if (!remoteVersion) throw new Error('Missing version');
-          const cur = installedScriptVersion || '0';
-          const hasUpdate = installedScriptVersion ? compareSemver(remoteVersion, cur) > 0 : false;
-          applyUpdateState({
-            checking: false,
-            currentVersion: cur,
-            remoteVersion,
-            hasUpdate,
-            installUrl: GREASYFORK_USERJS_FALLBACK,
-            manualResult: isManual && !hasUpdate
+          meta.append(codeSpan, checkSvg);
+          btn.append(nameSpan, meta);
+          btn.addEventListener('click', () => {
+            applyLanguage(item.code, true);
+            setLangMenuOpen(false, true);
           });
-        } catch (err) {
-          if (isManual) {
-            applyUpdateState({ checking: false, error: err?.message || 'Network error' });
+          langMenu.appendChild(btn);
+        }
+      }
+
+      function setLangMenuOpen(open, restoreFocus) {
+        const next = Boolean(open);
+        if (langMenu) {
+          langMenu.classList.toggle('is-open', next);
+          langMenu.setAttribute('aria-hidden', String(!next));
+        }
+        if (langToggleBtn) {
+          langToggleBtn.setAttribute('aria-expanded', String(next));
+          if (!next && restoreFocus) langToggleBtn.focus();
+        }
+      }
+
+      function applyLanguage(langCode, persist) {
+        const resolved = Object.prototype.hasOwnProperty.call(I18N, langCode) ? langCode : 'en';
+        currentLang = resolved;
+        rootEl.lang = resolved;
+        if (persist) {
+          try { localStorage.setItem(LANG_LS_KEY, resolved); } catch (e) {}
+        }
+
+        document.title = t('pageTitle');
+        if (metaDescEl) metaDescEl.setAttribute('content', t('pageDesc'));
+
+        const activeMeta = LANG_META.find((m) => m.code === resolved) || LANG_META[0];
+        if (langCodeLabel) langCodeLabel.textContent = activeMeta.short;
+        if (langMenu) {
+          langMenu.querySelectorAll('.lang-option').forEach((btn) => {
+            const isSel = btn.getAttribute('data-lang') === resolved;
+            btn.classList.toggle('is-active', isSel);
+            btn.setAttribute('aria-checked', String(isSel));
+          });
+        }
+
+        document.querySelectorAll('[data-i18n]').forEach((el) => {
+          el.textContent = t(el.getAttribute('data-i18n'));
+        });
+        document.querySelectorAll('[data-i18n-html]').forEach((el) => {
+          el.innerHTML = t(el.getAttribute('data-i18n-html'));
+        });
+        document.querySelectorAll('[data-i18n-aria]').forEach((el) => {
+          el.setAttribute('aria-label', t(el.getAttribute('data-i18n-aria')));
+        });
+        document.querySelectorAll('[data-i18n-title]').forEach((el) => {
+          el.setAttribute('title', t(el.getAttribute('data-i18n-title')));
+        });
+
+        // Re-sync all stateful/dynamic UI regions in the newly selected language
+        syncBridgeText();
+        syncApiKeyUI();
+        renderKeyMessage();
+        syncProfileSummary();
+        renderProfileMessage();
+        renderTrueAutoUI(trueAutoEnabled);
+        renderPauseCaptchaUI(pauseCaptchaEnabled);
+        renderSelfHealLogsUI(cachedSelfHealLogCount, cachedSelfHealLogText);
+        syncPasteStatusText();
+        setSendLinksState(sendLinksReady, cachedPasteUrl);
+        syncTrueAutoConfirmLabel();
+        if (lastUpdateDetail) {
+          applyUpdateState(lastUpdateDetail);
+        } else if (updateStatusText) {
+          updateStatusText.textContent = t('footerDefault');
+        }
+      }
+
+      buildLangMenu();
+
+      if (langToggleBtn) {
+        langToggleBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const isOpen = langMenu && langMenu.classList.contains('is-open');
+          setLangMenuOpen(!isOpen, false);
+          if (!isOpen && langMenu) {
+            const activeBtn = langMenu.querySelector('.lang-option.is-active') || langMenu.querySelector('.lang-option');
+            if (activeBtn) setTimeout(() => activeBtn.focus({ preventScroll: true }), 40);
           }
-        }
+        });
       }
-
-      function triggerUpdateCheck() {
-        applyUpdateState({ checking: true });
-        window.dispatchEvent(new CustomEvent('gt:check-update'));
-        checkRemoteMetaDirectly(true);
-      }
-      updateActionBtn.addEventListener('click', triggerUpdateCheck);
-      footerCheckUpdateBtn.addEventListener('click', triggerUpdateCheck);
-
-      // Ping userscript bridge and reveal friendly install guide only if not detected
-      window.dispatchEvent(new CustomEvent('gt:request-status'));
-      setTimeout(() => window.dispatchEvent(new CustomEvent('gt:request-status')), 550);
-      setTimeout(() => {
-        if (!bridgeConnected) {
-          bridgeText.textContent = 'Not installed';
-          notInstalledBanner.classList.remove('is-hidden');
-        }
-      }, 1400);
-
-      syncApiKeyUI();
-    })();
-  </script>
-</body>
-</html>
