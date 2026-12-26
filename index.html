@@ -4070,3 +4070,191 @@ Logs URL: ${pasteUrl}`
           }
         });
       }
+
+      if (langMenu) {
+        langMenu.addEventListener('keydown', (e) => {
+          const items = Array.from(langMenu.querySelectorAll('.lang-option'));
+          const idx = items.indexOf(document.activeElement);
+          if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            items[(idx + 1 + items.length) % items.length]?.focus();
+          } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            items[(idx - 1 + items.length) % items.length]?.focus();
+          } else if (e.key === 'Home') {
+            e.preventDefault();
+            items[0]?.focus();
+          } else if (e.key === 'End') {
+            e.preventDefault();
+            items[items.length - 1]?.focus();
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            setLangMenuOpen(false, true);
+          }
+        });
+      }
+
+      document.addEventListener('click', (e) => {
+        if (langMenu && langMenu.classList.contains('is-open') && langPicker && !langPicker.contains(e.target)) {
+          setLangMenuOpen(false, false);
+        }
+      });
+
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && langMenu && langMenu.classList.contains('is-open')) {
+          setLangMenuOpen(false, true);
+        }
+      });
+
+      window.addEventListener('gt:bridge-status', (e) => {
+        const detail = e.detail || {};
+        if (!detail.installed) return;
+        bridgeConnected = true;
+        bridgeStatusMode = 'connected';
+        installedScriptVersion = String(detail.version || '1.1.44');
+
+        notInstalledBanner.classList.add('is-hidden');
+        bridgeChip.classList.add('is-connected');
+        syncBridgeText();
+        updateActionBtn.classList.remove('is-hidden');
+        footerCheckUpdateBtn.classList.remove('is-hidden');
+
+        applyUpdateState({
+          currentVersion: installedScriptVersion,
+          remoteVersion: detail.remoteVersion,
+          hasUpdate: detail.hasUpdate,
+          installUrl: detail.installUrl
+        });
+        if (!detail.hasUpdate) {
+          checkRemoteMetaDirectly(false);
+        }
+
+        if (detail.hasSavedKey) {
+          hasSavedKey = true;
+          savedMaskedKey = detail.maskedKey || '';
+          clearKeyBtn.classList.remove('is-hidden');
+          setKeyMessage('keySavedStatus', 'ok', { masked: detail.maskedKey });
+        } else {
+          hasSavedKey = false;
+          savedMaskedKey = '';
+          clearKeyBtn.classList.add('is-hidden');
+          setKeyMessage('keyStoredLocal', 'neutral');
+        }
+
+        if (detail.profile && typeof detail.profile === 'object' && Object.values(detail.profile).some(Boolean)) {
+          fillProfileForm(detail.profile);
+          try { localStorage.setItem(PROFILE_LS_KEY, JSON.stringify(detail.profile)); } catch (err) {}
+          setProfileMessage('profileSynced', 'ok');
+        }
+
+        if (typeof detail.trueAuto === 'boolean') {
+          renderTrueAutoUI(detail.trueAuto, 'synced');
+        }
+        if (typeof detail.pauseOnCaptcha === 'boolean') {
+          try { localStorage.setItem(PAUSE_CAPTCHA_LS_KEY, detail.pauseOnCaptcha ? '1' : '0'); } catch (err) {}
+          renderPauseCaptchaUI(detail.pauseOnCaptcha, 'synced');
+        }
+        if (typeof detail.selfHealLogCount === 'number') {
+          renderSelfHealLogsUI(detail.selfHealLogCount, detail.selfHealLogText || '');
+        }
+        syncApiKeyUI();
+      });
+
+      window.addEventListener('gt:self-heal-logs-cleared', () => {
+        logsClearedNotice = true;
+        renderSelfHealLogsUI(0, '');
+      });
+
+      window.addEventListener('gt:true-auto-saved', (e) => {
+        const d = e.detail || {};
+        if (d.ok) renderTrueAutoUI(Boolean(d.enabled), 'synced');
+      });
+
+      window.addEventListener('gt:pause-on-captcha-saved', (e) => {
+        const d = e.detail || {};
+        if (d.ok) renderPauseCaptchaUI(Boolean(d.enabled), 'synced');
+      });
+
+      window.addEventListener('gt:profile-saved', (e) => {
+        const d = e.detail || {};
+        if (d.ok) {
+          setProfileMessage(d.compressed ? 'profileSynced' : 'profileCleared', d.compressed ? 'ok' : 'neutral');
+          saveProfileBtn.textContent = t('savedCheck');
+          setTimeout(() => { saveProfileBtn.textContent = t('saveProfile'); }, 1800);
+        }
+      });
+
+      window.addEventListener('gt:key-saved', (e) => {
+        const detail = e.detail || {};
+        if (detail.ok) {
+          hasSavedKey = true;
+          savedMaskedKey = detail.maskedKey || '';
+          keyEditorManualOpen = false;
+          apiKeyInput.value = '';
+          setKeyMessage('keySavedStatus', 'ok', { masked: detail.maskedKey });
+          saveKeyBtn.textContent = t('savedCheck');
+          setTimeout(() => { saveKeyBtn.textContent = t('saveKey'); }, 1800);
+          syncApiKeyUI();
+        } else {
+          setKeyMessage('keyInvalidGeneric', 'err', null, detail.message || '');
+        }
+      });
+
+      window.addEventListener('gt:update-status', (e) => {
+        const d = e.detail || {};
+        if (d.currentVersion) installedScriptVersion = String(d.currentVersion);
+        if (d.hasUpdate) applyUpdateState(d);
+      });
+
+      async function checkRemoteMetaDirectly(isManual) {
+        try {
+          const res = await fetch(`${GREASYFORK_META_URL}?_=${Date.now()}`, { cache: 'no-store' });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const text = await res.text();
+          const m = text.match(/\/\/\s*@version\s+([^\s]+)/i);
+          const remoteVersion = m ? m[1].trim() : '';
+          if (!remoteVersion) throw new Error('Missing version');
+          const cur = installedScriptVersion || '0';
+          const hasUpdate = installedScriptVersion ? compareSemver(remoteVersion, cur) > 0 : false;
+          applyUpdateState({
+            checking: false,
+            currentVersion: cur,
+            remoteVersion,
+            hasUpdate,
+            installUrl: GREASYFORK_USERJS_FALLBACK,
+            manualResult: isManual && !hasUpdate
+          });
+        } catch (err) {
+          if (isManual) {
+            applyUpdateState({ checking: false, error: err?.message || 'Network error' });
+          }
+        }
+      }
+
+      function triggerUpdateCheck() {
+        applyUpdateState({ checking: true });
+        window.dispatchEvent(new CustomEvent('gt:check-update'));
+        checkRemoteMetaDirectly(true);
+      }
+      updateActionBtn.addEventListener('click', triggerUpdateCheck);
+      footerCheckUpdateBtn.addEventListener('click', triggerUpdateCheck);
+
+      // Apply initial language before bridge response arrives
+      applyLanguage(currentLang, false);
+
+      // Ping userscript bridge and reveal friendly install guide only if not detected
+      window.dispatchEvent(new CustomEvent('gt:request-status'));
+      setTimeout(() => window.dispatchEvent(new CustomEvent('gt:request-status')), 550);
+      setTimeout(() => {
+        if (!bridgeConnected) {
+          bridgeStatusMode = 'not_installed';
+          syncBridgeText();
+          notInstalledBanner.classList.remove('is-hidden');
+        }
+      }, 1400);
+
+      syncApiKeyUI();
+    })();
+  </script>
+</body>
+</html>
