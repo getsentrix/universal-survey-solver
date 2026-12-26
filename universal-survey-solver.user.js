@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.97
+// @version      1.1.99
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -110,7 +110,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.97';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.99';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -4244,7 +4244,7 @@
 
                 // Never spam Next when a visible validation error is on the page and standard rules solved nothing
                 const sigBeforeClick = getPageSignature(postRoots, postBlocks);
-                const validationAlertTextRx = /\b(required|please\s+(?:enter|select|answer|provide|choose|complete|specify)|must\s+(?:be|enter|select|answer)|invalid|valid\s+number|error|at\s+least|at\s+most|no\s+more\s+than|maximum|minimum|too\s+(?:long|short)|cannot\s+be\s+(?:blank|empty)|answer\s+this|missing\s+response)\b/i;
+                const validationAlertTextRx = /\b(required|wrong\s+format|please\s+(?:enter|select|answer|provide|choose|complete|specify)|must\s+(?:be|enter|select|answer)|invalid|valid\s+number|error|at\s+least|at\s+most|no\s+more\s+than|maximum|minimum|too\s+(?:long|short)|cannot\s+be\s+(?:blank|empty)|answer\s+this|missing\s+response)\b/i;
                 const hasBlockingValidationAlert = !solvedAnyOnPage && !aiHandledOnPage && postBlocks.length > 0 && Boolean(
                     queryAllInRoots(postRoots, '[role="alert"], .survey-error, .question-error, .hasError, .invalid-feedback, [aria-invalid="true"]')
                         .find(el => {
@@ -4745,11 +4745,27 @@
             }
             const container = el.closest('.question-body, fieldset, [class*="question" i], form') || el.parentElement;
             if (container) {
-                const errEls = container.querySelectorAll('[role="alert"], .q-error, .q-word-count__text--error, [class*="error" i], .invalid-feedback');
+                const errEls = container.querySelectorAll('[role="alert"], .q-error, .q-word-count__text--error, [class*="error" i], .invalid-feedback, [class*="text-red" i], [class*="danger" i]');
                 for (const errEl of errEls) {
                     if (errEl === el || !isElementVisible(errEl)) continue;
                     const t = (errEl.innerText || '').replace(/\s+/g, ' ').trim();
-                    if (t && !parts.includes(t)) parts.push(t);
+                    if (t && t.length < 320 && !parts.includes(t)) parts.push(t);
+                }
+                if (parts.length === 0) {
+                    const textErrRx = /\b(wrong\s+format|invalid\s+(?:format|characters?|input|value|zip|postal)|contains\s+invalid|please\s+enter\s+a\s+valid|not\s+a\s+valid|must\s+be\s+(?:a\s+)?(?:valid|in\s+the\s+format))\b/i;
+                    let scope = el.parentElement;
+                    for (let depth = 0; depth < 3 && scope && scope !== document.body; depth++) {
+                        const leafNodes = scope.querySelectorAll('p, span, div, small, label');
+                        for (const node of leafNodes) {
+                            if (node === el || node.contains(el) || node.children.length > 2 || !isElementVisible(node) || isHudElement(node)) continue;
+                            const t = (node.innerText || '').replace(/\s+/g, ' ').trim();
+                            if (t.length >= 8 && t.length < 260 && textErrRx.test(t) && !parts.includes(t)) {
+                                parts.push(t);
+                            }
+                        }
+                        if (parts.length > 0) break;
+                        scope = scope.parentElement;
+                    }
                 }
             }
         } catch (e) {}
@@ -4761,7 +4777,7 @@
         const isAngularInvalidOnly = /\bng-invalid\b/i.test(cls) && !/\b(error|FailedValidation)\b/i.test(cls) && el.getAttribute('aria-invalid') !== 'true';
         const isMarkedInvalid = el.getAttribute('aria-invalid') === 'true' ||
             /\b(error|invalid|FailedValidation)\b/i.test(cls);
-        if (combined && (isMarkedInvalid || /\b(maximum|minimum|at\s+least|at\s+most|no\s+more\s+than|up\s+to|exact(?:ly)?|box(?:es)?|you\s+checked|allowed|characters?|chars?|words?|required|invalid|valid\s+number|enter\s+(?:a\s+)?(?:valid\s+)?number|too\s+(?:long|short))\b/i.test(combined))) {
+        if (combined && (isMarkedInvalid || /\b(wrong\s+format|maximum|minimum|at\s+least|at\s+most|no\s+more\s+than|up\s+to|exact(?:ly)?|box(?:es)?|you\s+checked|allowed|characters?|chars?|words?|required|invalid|valid\s+number|enter\s+(?:a\s+)?(?:valid\s+)?number|too\s+(?:long|short))\b/i.test(combined))) {
             return combined;
         }
         if (isAngularInvalidOnly && isPsZip && /^\d{5}$/.test(String(el.value || '').trim())) {
@@ -6770,9 +6786,10 @@
         }
         const isTextLikeControl = targetEl.tagName === 'TEXTAREA' ||
             (targetEl.tagName === 'INPUT' && !['radio', 'checkbox'].includes((targetEl.type || '').toLowerCase()));
+        const genericFieldLabelRx = /^(?:(?:enter|type|write|input|provide)\s+)?(?:your\s+)?(?:answer|response|reply|input|text|value|entry)(?:\s+here)?\s*[:*]?$/i;
         if (isTextLikeControl && targetEl.hasAttribute('aria-labelledby')) {
             const directLabelled = getAriaLabelledByText(targetEl);
-            if (directLabelled.length >= 4 && !isPromptInjectionText(directLabelled)) {
+            if (directLabelled.length >= 4 && !genericFieldLabelRx.test(directLabelled) && !isPromptInjectionText(directLabelled)) {
                 const qWrap = targetEl.closest('.question, .QuestionOuter, .cf-question, .cm-question, fieldset');
                 const instrEl = qWrap ? qWrap.querySelector('.instruction-text, .question-instruction, .cf-question__instruction') : null;
                 const instrTxt = (instrEl && isElementVisible(instrEl) && !isHiddenOrPromptInjectionElement(instrEl))
@@ -6840,7 +6857,7 @@
             const txt = (el.innerText || '').replace(/\s+/g, ' ').trim();
             if (txt.length < 4 || txt.length > 500) continue;
             if (isPromptInjectionText(txt)) continue;
-            if (/^(select one|select all|all that apply|required|\*|next|back|continue|more\s+details|i can'?t answer this question|search(?:\s+(?:for\s+)?(?:an?\s+)?(?:answer|option|item|choice)s?)?\.{0,3}|filter(?:\s+(?:answers?|options?|items?|choices?))?\.{0,3}|question\s+\d+\s*(?:of|\/)\s*\d+)$/i.test(txt)) continue;
+            if (genericFieldLabelRx.test(txt) || /^(select one|select all|all that apply|required|\*|next|back|continue|more\s+details|i can'?t answer this question|search(?:\s+(?:for\s+)?(?:an?\s+)?(?:answer|option|item|choice)s?)?\.{0,3}|filter(?:\s+(?:answers?|options?|items?|choices?))?\.{0,3}|question\s+\d+\s*(?:of|\/)\s*\d+)$/i.test(txt)) continue;
             if (!lines.some(l => l.includes(txt) || txt.includes(l))) {
                 lines.push(txt);
             }
@@ -8579,9 +8596,41 @@ Output strictly a JSON object formatted as: {"counts": [count0, count1, count2]}
         try { if (document.activeElement === input) input.blur(); } catch (e) {}
     }
 
+    function extractStructuredFormatExample(placeholderText = '', scanText = '') {
+        const prefixRx = /(?:correct\s+example|example|e\.g\.|format)\s*[:\-]?\s*["'(\[]?\s*/gi;
+        const tokenRx = /^([A-Za-z]\d[A-Za-z][ \t-]?\d[A-Za-z]\d|[A-Za-z]{1,2}\d[A-Za-z\d]?[ \t-]?\d[A-Za-z]{2}|[A-Z]\d{2}[ \t-]?(?=[A-Z0-9]*\d)[A-Z0-9]{4}|\d{4}[ \t-]?[A-Z]{2}|\d{1,4}[/-]\d{1,2}[/-]\d{2,4}|\d{2,5}-\d{3,4}|\d{4,10})(?=$|[^A-Za-z0-9])/;
+        const nlStopWords = new Set(['IS', 'TO', 'OR', 'IN', 'ON', 'AT', 'OF', 'BY', 'AN', 'AS', 'IF', 'NO', 'SO', 'UP', 'OK']);
+
+        for (const src of [String(placeholderText || ''), String(scanText || '')]) {
+            if (!src) continue;
+            const segments = src.split(/[\r\n|]+/);
+            for (const seg of segments) {
+                if (!seg) continue;
+                prefixRx.lastIndex = 0;
+                let pm;
+                while ((pm = prefixRx.exec(seg)) !== null) {
+                    const rest = seg.slice(pm.index + pm[0].length);
+                    const tm = rest.match(tokenRx);
+                    if (!tm || !tm[1]) continue;
+                    let val = tm[1].replace(/[ \t]+/g, ' ').trim();
+                    const nlMatch = val.match(/^(\d{4})[ \t-]?([A-Z]{2})$/);
+                    if (nlMatch && nlStopWords.has(nlMatch[2])) {
+                        val = nlMatch[1];
+                    }
+                    const exampleDigitLen = /^\d{4,10}$/.test(val) ? val.length : 0;
+                    const exampleHasLetters = /[A-Za-z]/.test(val) && /\d/.test(val);
+                    const exampleHasHyphenCode = /^\d{2,5}-\d{3,4}$/.test(val);
+                    return { exampleValue: val, exampleDigitLen, exampleHasLetters, exampleHasHyphenCode };
+                }
+            }
+        }
+        return { exampleValue: '', exampleDigitLen: 0, exampleHasLetters: false, exampleHasHyphenCode: false };
+    }
+
     function classifyTextInput(input, promptText, rowLabel) {
         const valErr = getFieldValidationErrorText(input) || '';
-        const fullContext = `${promptText} ${rowLabel} ${valErr} ${input.getAttribute('placeholder') || ''} ${input.getAttribute('aria-label') || ''}`.toLowerCase();
+        const phStr = (input.getAttribute('placeholder') || '').trim();
+        const fullContext = `${promptText} ${rowLabel} ${valErr} ${phStr} ${input.getAttribute('aria-label') || ''}`.toLowerCase();
         const typeAttr = (input.getAttribute('type') || 'text').toLowerCase();
         const inputMode = (input.getAttribute('inputmode') || '').toLowerCase();
         const maxLen = parseInt(input.getAttribute('maxlength'), 10) || 0;
@@ -8591,11 +8640,16 @@ Output strictly a JSON object formatted as: {"counts": [count0, count1, count2]}
         if (typeAttr === 'date' || /\b(?:dd\/mm\/yyyy|mm\/dd\/yyyy)\b/i.test(fullContext)) return 'DATE_INPUT';
         if (typeAttr === 'email') return 'EMAIL_INPUT';
 
+        const fmtEx = extractStructuredFormatExample(phStr, `${promptText}\n${valErr}`);
+        const hasNonNumericPostalFormat = Boolean(fmtEx.exampleHasLetters || fmtEx.exampleHasHyphenCode);
         if (typeAttr === 'number' || inputMode === 'numeric' || isNumberQuestionContainer ||
             /\d+\s*[+\-*×÷/]\s*\d+\s*=|\b(?:mathematical\s+equation|solve\s+(?:the\s+|this\s+)?(?:math|equation)|what\s+is\s+\d+\s*(?:plus|minus|times|divided\s+by)\s*\d+)\b/i.test(fullContext) ||
-            /\b(zip\s*code|postal|how\s+old|(?:your|their|his|her|child(?:'s)?|kid(?:'s)?|spouse(?:'s)?|partner(?:'s)?)\s+age|what\s+is\s+(?:your|their|his|her|the)?\s*age|age\s+in\s+years|birth\s*year|enter\s+(?:a\s+)?(?:valid\s+|whole\s+)?number|valid\s+number|numbers?\s+only|numeric\s+value|phone\s*number|how\s+many|how\s+much)\b/i.test(fullContext) ||
+            (!hasNonNumericPostalFormat && /\b(zip\s*code|zipcode|postal|post\s*code|postcode|how\s+old|(?:your|their|his|her|child(?:'s)?|kid(?:'s)?|spouse(?:'s)?|partner(?:'s)?)\s+age|what\s+is\s+(?:your|their|his|her|the)?\s*age|age\s+in\s+years|birth\s*year|enter\s+(?:a\s+)?(?:valid\s+|whole\s+)?number|valid\s+number|numbers?\s+only|numeric\s+value|phone\s*number|how\s+many|how\s+much)\b/i.test(fullContext)) ||
             (sizeAttr > 0 && sizeAttr <= 5 && /\b(number|age|year|count|total|score|rating|sum|equation|math|\d+)\b/i.test(fullContext))) {
             return 'NUMERIC_SINGLE';
+        }
+        if (hasNonNumericPostalFormat && /\b(zip\s*code|zipcode|postal|post\s*code|postcode|cep|eircode)\b/i.test(fullContext)) {
+            return 'SHORT_ENTITY';
         }
 
         if (/\b(scale (?:from|of)?\s*\d+\s*(?:to|-)\s*\d+|rate (?:from)?\s*\d+|from 0-10|from 1-10|0 to 10|1 to 10)\b/i.test(fullContext)) {
@@ -8838,8 +8892,13 @@ Output strictly a JSON object formatted as: {"counts": [count0, count1, count2]}
         try {
             let responseText = '';
             const profileZip = parseProfileLocationHints().zip;
-            const isZipField = isPsZipInput || /\b(zip\s*code|zipcode|postal\s*code)\b/i.test(`${promptText} ${rowLabel} ${target.getAttribute('aria-labelledby') || ''}`);
-            if (isZipField && profileZip && /^\d{5}$/.test(profileZip)) {
+            const isZipField = isPsZipInput || /\b(zip\s*code|zipcode|postal\s*code|post\s*code|postcode)\b/i.test(`${promptText} ${rowLabel} ${target.getAttribute('aria-labelledby') || ''}`);
+            const expectsNonFiveDigitZip = Boolean(
+                constraints.exampleHasLetters ||
+                constraints.exampleHasHyphenCode ||
+                (constraints.exampleDigitLen && constraints.exampleDigitLen !== 5)
+            );
+            if (isZipField && profileZip && /^\d{5}$/.test(profileZip) && !expectsNonFiveDigitZip) {
                 responseText = profileZip;
             } else {
                 updateHUD(`Generating ${mode.toLowerCase().replace('_', ' ')}...`, 'working');
@@ -9217,6 +9276,12 @@ Output strictly a JSON object formatted as: {"counts": [count0, count1, count2]}
     function queryGeminiForText(prompt, rowLabel, constraints, mode, imagePart = null) {
         return new Promise((resolve, reject) => {
             let contextualPrompt = rowLabel ? `${prompt}\nSpecific Field: ${rowLabel}` : prompt;
+            if (constraints?.placeholderText && !contextualPrompt.toLowerCase().includes(constraints.placeholderText.toLowerCase())) {
+                contextualPrompt += `\nInput Placeholder: ${constraints.placeholderText}`;
+            }
+            if (constraints?.exampleValue) {
+                contextualPrompt += `\n[REQUIRED FORMAT EXAMPLE: ${constraints.exampleValue}${constraints.exampleDigitLen ? ` (${constraints.exampleDigitLen} digits)` : ''}]`;
+            }
             if (imagePart) {
                 contextualPrompt += '\n[IMAGE ATTACHED: Examine the attached image carefully (it may show a mascot, logo, product, ad, chart, or text question) and answer the question accurately based on what you see.]';
             }
@@ -9240,7 +9305,7 @@ Output strictly a JSON object formatted as: {"counts": [count0, count1, count2]}
                 if (constraints.inputSize > 0 && constraints.inputSize <= 6) {
                     contextualPrompt += `\n[INPUT BOX SIZE: ${constraints.inputSize} chars wide — output a single integer fitting within ${constraints.inputSize} digits]`;
                 }
-                systemInstruction = `${personaPrefix}Output ONLY a single realistic whole integer (e.g. math answer, age, child age like 7, 5-digit ZIP, count, or dollar amount). Even if your persona says none/no children, still output a realistic valid positive integer when the field requires a number. No letters, no punctuation, no words.`;
+                systemInstruction = `${personaPrefix}Output ONLY a single realistic whole integer matching any REQUIRED FORMAT EXAMPLE digit length if given (e.g. math answer, age, child age like 7, 5-digit US ZIP or 6-digit postal/PIN code matching the example, count, or dollar amount). Even if your persona says none/no children, still output a realistic valid positive integer when the field requires a number. No letters, no punctuation, no words.`;
                 maxTokens = 20;
                 temp = 0.1;
             } else if (mode === 'NUMERIC_SCALE') {
@@ -9488,7 +9553,12 @@ RULES:
         const rawMaxVal = target.getAttribute('max');
         const minVal = rawMinVal !== null && rawMinVal !== '' && !isNaN(Number(rawMinVal)) ? Number(rawMinVal) : null;
         const maxVal = rawMaxVal !== null && rawMaxVal !== '' && !isNaN(Number(rawMaxVal)) ? Number(rawMaxVal) : null;
-        const isFiveDigitZip = /\b(5-digit|five-digit|zip\s*code|postal\s*code)\b/i.test(scanText);
+        const placeholderText = (target.getAttribute('placeholder') || '').replace(/\s+/g, ' ').trim();
+        const { exampleValue, exampleDigitLen, exampleHasLetters, exampleHasHyphenCode } = extractStructuredFormatExample(placeholderText, scanText);
+        const isFiveDigitZip = /\b(5-digit|five-digit|zip\s*code|zipcode|postal\s*code|post\s*code|postcode)\b/i.test(scanText) &&
+            !exampleHasLetters &&
+            !exampleHasHyphenCode &&
+            (!exampleDigitLen || exampleDigitLen === 5);
         const ddMmYyyy = /\bdd\/mm\/yyyy\b/i.test(scanText);
         const mmDdYyyy = !ddMmYyyy && /\bmm\/dd\/yyyy\b/i.test(scanText);
         const isTextarea = target.tagName === 'TEXTAREA';
@@ -9497,7 +9567,7 @@ RULES:
         let inputWidthPx = 0;
         try { inputWidthPx = Math.round(target.getBoundingClientRect().width || 0); } catch (e) {}
 
-        return { minChars, maxChars, minWords, maxWords, minVal, maxVal, isFiveDigitZip, ddMmYyyy, mmDdYyyy, isTextarea, inputSize, textareaRows, inputWidthPx };
+        return { minChars, maxChars, minWords, maxWords, minVal, maxVal, isFiveDigitZip, ddMmYyyy, mmDdYyyy, isTextarea, inputSize, textareaRows, inputWidthPx, placeholderText, exampleValue, exampleDigitLen, exampleHasLetters, exampleHasHyphenCode };
     }
 
     function calculateTypingDelay(char, prevChar) {
