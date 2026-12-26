@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Survey Solver (Gemini)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.99
+// @version      1.1.100
 // @license      MIT
 // @description  Enterprise survey solver with Auto-Farm mode, matrix batching, and custom widget support, powered by Google Gemini API
 // @homepageURL  https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini
@@ -110,7 +110,7 @@
     const GREASYFORK_SCRIPT_URL = 'https://greasyfork.org/en/scripts/607189-universal-survey-solver-gemini';
     const GREASYFORK_META_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).meta.js';
     const GREASYFORK_USERJS_URL = 'https://update.greasyfork.org/scripts/607189/Universal%20Survey%20Solver%20(Gemini).user.js';
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.99';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? String(GM_info.script.version) : '1.1.100';
     const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Strictly <= 1 check per 24h per Greasy Fork rules
 
     const MODEL_NAME = 'gemma-4-26b-a4b-it';
@@ -4408,7 +4408,7 @@
             '#btn_continue, #NextButton, #survey-button, a.survey-button, #ctl00_Content_btnContinue, input[id$="_btnContinue" i], input[name$="$btnContinue" i], #cm-NextButton, #movenextbtn, #movesubmitbtn, #sg_NextButton, #sg_SubmitButton, input[name="sGizmoNextButton"], input[name="sGizmoSubmitButton"], .sg-next-button, .sg-submit-button, .cf-navigation-next, .cf-navigation__button, .cm-navigation-next-button, #submitQuestion, #next, .NextButton, [data-test-id="ps-qualification-next-button"] button, [data-test-id="ps-start-survey-btn"] button, [data-test-id="ps-common-actions-button"], [data-testid="confirm-selection"], [data-testid="submit-text"], [data-testid*="confirm" i][tabindex="0"], [data-testid*="next" i][tabindex="0"], [data-testid*="continue" i][tabindex="0"], [data-testid*="submit" i][tabindex="0"], input[type="submit"], button[type="submit"], input[type="button"], input[type="image"], button, a[role="button"], [role="button"], a.btn, a.button, a[class*="button" i], a[id*="submit" i], a[id*="next" i], a[id*="continue" i], a[class*="next" i], a[class*="continue" i]'
         );
 
-        const knownForwardIds = /^(next\d*|continue|submit|submitOk|btn_continue|btnAccept|acceptBtn|NextButton|cm-NextButton|movenextbtn|movesubmitbtn|sg_NextButton|sg_SubmitButton|sGizmoNextButton|sGizmoSubmitButton|submitQuestion\d*|submitButton|submitBtn|submit_btn|btnSubmit|next_button|forwardbutton|btnNext|nextBtn|next-button|continue-button|submit-button|continue_btn|next_btn|ps-qualification-next-button|ps-start-survey-btn|ps-common-actions-button|confirm-selection|submit-text|survey-button|ctl00_Content_btnContinue|btnContinue)$/i;
+        const knownForwardIds = /^(next\d*|continue|submit|submitOk|btn_continue|btnAccept|acceptBtn|NextButton|cm-NextButton|movenextbtn|movesubmitbtn|sg_NextButton|sg_SubmitButton|sGizmoNextButton|sGizmoSubmitButton|submitQuestion\d*|submitButton|submitBtn|submit_btn|btnSubmit|next_button|forwardbutton|btnNext|nextBtn|next-button|continue-button|submit-button|continue_btn|next_btn|ps-qualification-next-button|ps-start-survey-btn|ps-common-actions-button|confirm-selection|submit-text|complete-btn|survey-button|ctl00_Content_btnContinue|btnContinue)$/i;
         const nextWordRx = /^(next|continue|submit|proceed|forward|participate|take\s*(?:the\s*)?survey(?:\s*now)?|go\s*to\s*(?:the\s*)?survey(?:\s*now)?|launch\s*(?:the\s*)?survey(?:\s*now)?|enter\s*(?:the\s*)?survey(?:\s*now)?|next\s*page|next\s*question|save\s*(?:&|and)\s*continue|start|start\s*(?:the\s*)?survey(?:\s*now)?|begin(?:\s*(?:the\s*)?survey(?:\s*now)?)?|get\s*started|let'?s\s*go|accept|agree|agree\s*(?:&|and)\s*continue|accept\s*(?:&|and)\s*continue|i\s*agree|i\s*accept|finish|complete|done|confirm|confirm\s*(?:my\s*)?selections?|send)$/i;
         const forwardArrowOnlyRx = /^(?:[>>»›→➜➔▶▸►➡❯❱⇒⇨⟶⟹]+|->+)$/;
         const backArrowOnlyRx = /^(?:[<<«‹←◀◂◄⬅❮❰⇐⇦↩↶⟵⟸]+|<-+)$/;
@@ -4839,12 +4839,14 @@
             return false;
         }
         if (b.type === 'custom_dropdown') {
+            if (b.element.classList?.contains('sd-dropdown--empty')) return false;
             if (touchedElements.has(b.element)) return true;
             if (Array.from(b.element.querySelectorAll?.('[role="combobox"], input') || []).some(n => touchedElements.has(n))) return true;
             const valEl = b.element.querySelector?.('.sd-dropdown__value .sv-string-viewer, .select2-selection__rendered, .choices__item--selectable');
+            const innerInput = b.element.querySelector?.('input.sd-dropdown__filter-string-input, input[role="combobox"]');
             const rawVal = valEl
                 ? (valEl.innerText || '')
-                : ((b.element.value || b.element.innerText || '').trim());
+                : ((innerInput?.value || b.element.value || b.element.innerText || '').trim());
             const txt = rawVal.replace(/\s+/g, ' ').trim();
             return txt.length > 0 && !/^(select|choose|please select|--|click to select|\.\.\.)/i.test(txt);
         }
@@ -6730,6 +6732,24 @@
             }
         }
 
+        // SurveyJS (.sd-question) group prompt (supports <h5> .sd-question__title & .sd-question__description)
+        const sdQuestion = targetEl.closest('.sd-question');
+        if (sdQuestion) {
+            const sdParts = [];
+            const sdTitle = sdQuestion.querySelector('.sd-question__title, .sd-title');
+            if (sdTitle && isElementVisible(sdTitle) && !sdTitle.contains(targetEl) && !isHiddenOrPromptInjectionElement(sdTitle)) {
+                const viewer = sdTitle.querySelector('.sv-string-viewer');
+                const t = cleanOptionText(viewer?.innerText || sdTitle.getAttribute('aria-label') || sdTitle.innerText || '');
+                if (t) sdParts.push(t);
+            }
+            const sdDesc = sdQuestion.querySelector('.sd-question__description');
+            if (sdDesc && isElementVisible(sdDesc) && !sdDesc.contains(targetEl) && !isHiddenOrPromptInjectionElement(sdDesc)) {
+                const t = cleanOptionText(sdDesc.innerText || '');
+                if (t && !sdParts.includes(t)) sdParts.push(t);
+            }
+            if (sdParts.length > 0) return sdParts.join('\n');
+        }
+
         // CMIX (.cm-question) group prompt
         const cmQuestion = targetEl.closest('.cm-question');
         if (cmQuestion) {
@@ -6835,7 +6855,7 @@
             }
         }
 
-        const candidates = Array.from(queryScope.querySelectorAll('h1, h2, h3, h4, legend, p, div, span, label, mat-label, strong, b, .question-text, .QuestionText, .question-title, [role="heading"]'))
+        const candidates = Array.from(queryScope.querySelectorAll('h1, h2, h3, h4, h5, legend, p, div, span, label, mat-label, strong, b, .question-text, .QuestionText, .question-title, .sd-question__title, [role="heading"]'))
             .filter(el => {
                 const headerAnc = el.closest('header');
                 const isQuestionHeader = Boolean(headerAnc && (
@@ -8145,29 +8165,86 @@ Output strictly JSON: {"queries": ["q1", "q2", "q3"]}`;
     async function executeCustomDropdown(triggerEl, fullPrompt, cachedRoots = null) {
         try {
             updateHUD('Opening dropdown...', 'working');
-            if (triggerEl.getAttribute('aria-expanded') !== 'true') {
+            const isSurveyJsDropdown = Boolean(
+                triggerEl.classList?.contains('sd-dropdown') ||
+                triggerEl.closest?.('.sv-dropdown_select-wrapper, .sd-selectbase')
+            );
+            const sdWrapper = isSurveyJsDropdown ? triggerEl.closest('.sv-dropdown_select-wrapper, .sd-selectbase, .sd-question') : null;
+            const innerFilterInput = triggerEl.querySelector?.('input.sd-dropdown__filter-string-input, input[role="combobox"]') || null;
+            const chevronBtn = sdWrapper?.querySelector?.('.sd-dropdown_chevron-button') || null;
+
+            const collectVisibleDropdownOptions = () => {
+                const roots = collectDocumentRoots();
+                const isValidOpt = (el) => {
+                    if (!el || !isElementVisible(el) || isHudElement(el)) return false;
+                    if (el.getAttribute('aria-disabled') === 'true' || el.classList?.contains('sv-list__item--disabled') || el.classList?.contains('sd-list__item--disabled')) return false;
+                    if (el.closest?.('.sv-list__empty-container')) return false;
+                    return true;
+                };
+
+                const controlledId = triggerEl.getAttribute('aria-controls') || innerFilterInput?.getAttribute('aria-controls') || '';
+                const controlledList = controlledId ? document.getElementById(controlledId) : null;
+                if (controlledList) {
+                    const opts = Array.from(controlledList.querySelectorAll('[role="option"], .sv-list__item, .sd-list__item')).filter(isValidOpt);
+                    if (opts.length > 0) return opts;
+                }
+
+                if (sdWrapper) {
+                    const scopedPopupOpts = Array.from(sdWrapper.querySelectorAll('.sv-dropdown-popup [role="option"], .sv-dropdown-popup .sv-list__item, .sv-dropdown-popup .sd-list__item, .sv-list__container [role="option"], .sv-list__container .sv-list__item')).filter(isValidOpt);
+                    if (scopedPopupOpts.length > 0) return scopedPopupOpts;
+                }
+
+                if (triggerEl.getAttribute('role') === 'listbox') {
+                    return Array.from(triggerEl.querySelectorAll('[role="option"]')).filter(isValidOpt);
+                }
+
+                return queryAllInRoots(
+                    roots,
+                    '[role="option"], .sv-dropdown-popup .sv-list__item, .sv-dropdown-popup .sd-list__item, .select2-results__option, .choices__item--choice, [class*="menu-option" i], [class*="dropdown-item" i]'
+                ).filter(isValidOpt);
+            };
+
+            const waitForDropdownOptions = async (maxMs = 750) => {
+                const start = Date.now();
+                let opts = collectVisibleDropdownOptions();
+                while (opts.length === 0 && !abortRequested && (Date.now() - start) < maxMs) {
+                    await abortableSleep(120);
+                    if (abortRequested) return [];
+                    opts = collectVisibleDropdownOptions();
+                }
+                return opts;
+            };
+
+            const isExpanded = () => triggerEl.getAttribute('aria-expanded') === 'true' || innerFilterInput?.getAttribute('aria-expanded') === 'true';
+
+            if (!isExpanded()) {
                 await triggerNativeClick(triggerEl, null, null);
-                await abortableSleep(randomBetween(180, 290));
+                await abortableSleep(randomBetween(180, 260));
                 if (abortRequested) return;
             }
 
-            const roots = collectDocumentRoots();
-            const controlledId = triggerEl.getAttribute('aria-controls');
-            const controlledList = controlledId ? document.getElementById(controlledId) : null;
-            const controlledOpts = controlledList
-                ? Array.from(controlledList.querySelectorAll('[role="option"], .sv-list__item, .sd-list__item')).filter(el => isElementVisible(el) && !isHudElement(el) && el.getAttribute('aria-disabled') !== 'true')
-                : [];
-            const optionPool = controlledOpts.length > 0
-                ? controlledOpts
-                : (triggerEl.getAttribute('role') === 'listbox'
-                    ? Array.from(triggerEl.querySelectorAll('[role="option"]'))
-                    : queryAllInRoots(
-                        roots,
-                        '[role="option"], .select2-results__option, .choices__item--choice, [class*="menu-option" i], [class*="dropdown-item" i]'
-                    ));
-            const visibleOptions = controlledOpts.length > 0
-                ? controlledOpts
-                : optionPool.filter(el => isElementVisible(el) && !isHudElement(el) && el.getAttribute('aria-disabled') !== 'true');
+            let visibleOptions = await waitForDropdownOptions(600);
+
+            // SurveyJS fallback: click inner filter input, chevron button, or send ArrowDown if outer div click didn't open the popup
+            if (visibleOptions.length === 0 && isSurveyJsDropdown && !abortRequested) {
+                if (innerFilterInput && isElementVisible(innerFilterInput)) {
+                    await triggerNativeClick(innerFilterInput, null, null);
+                    visibleOptions = await waitForDropdownOptions(450);
+                }
+                if (visibleOptions.length === 0 && chevronBtn && isElementVisible(chevronBtn) && !abortRequested) {
+                    await triggerNativeClick(chevronBtn, null, null);
+                    visibleOptions = await waitForDropdownOptions(450);
+                }
+                if (visibleOptions.length === 0 && !abortRequested) {
+                    const keyTarget = innerFilterInput || triggerEl;
+                    try {
+                        keyTarget.focus({ preventScroll: true });
+                        keyTarget.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', code: 'ArrowDown', keyCode: 40, which: 40, bubbles: true, cancelable: true }));
+                        keyTarget.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowDown', code: 'ArrowDown', keyCode: 40, which: 40, bubbles: true, cancelable: true }));
+                    } catch (e) {}
+                    visibleOptions = await waitForDropdownOptions(450);
+                }
+            }
 
             if (visibleOptions.length === 0) {
                 if (triggerEl.tagName === 'INPUT' && !triggerEl.readOnly && !triggerEl.disabled) {
@@ -8175,18 +8252,24 @@ Output strictly JSON: {"queries": ["q1", "q2", "q3"]}`;
                     touchedElements.add(triggerEl);
                     return;
                 }
-                touchedElements.add(triggerEl);
+                if (!isSurveyJsDropdown) {
+                    touchedElements.add(triggerEl);
+                }
                 updateHUD('No dropdown options found', 'error', 2200);
                 return;
             }
 
-            const choices = visibleOptions.map(el => ({
-                text: cleanOptionText(el.innerText || el.getAttribute('aria-label') || ''),
-                target: el
-            })).filter(c => c.text.length > 0 && !/^(select|choose|please select|--)$/i.test(c.text));
+            const choices = visibleOptions.map(el => {
+                const bodyEl = el.querySelector?.('.sv-list__item-body, .sd-list__item-body');
+                return {
+                    text: cleanOptionText(el.innerText || el.getAttribute('aria-label') || ''),
+                    target: (bodyEl && isElementVisible(bodyEl)) ? bodyEl : el,
+                    itemEl: el
+                };
+            }).filter(c => c.text.length > 0 && !/^(select|choose|please select|--|no data to display)$/i.test(c.text));
 
             if (choices.length === 0) {
-                touchedElements.add(triggerEl);
+                if (!isSurveyJsDropdown) touchedElements.add(triggerEl);
                 return;
             }
 
@@ -8195,9 +8278,20 @@ Output strictly JSON: {"queries": ["q1", "q2", "q3"]}`;
 
             const chosen = choices[selectedIndices[0]] || choices[0];
             await triggerNativeClick(chosen.target, null, null);
-            touchedElements.add(triggerEl);
-            recordSessionAnswer(fullPrompt, chosen.text);
-            updateHUD(`Selected: ${chosen.text.slice(0, 26)}`, 'active', 2500);
+            await abortableSleep(150);
+            if (abortRequested) return;
+
+            if (isSurveyJsDropdown && triggerEl.classList?.contains('sd-dropdown--empty') && chosen.itemEl && chosen.itemEl !== chosen.target && isElementVisible(chosen.itemEl)) {
+                await triggerNativeClick(chosen.itemEl, null, null);
+                await abortableSleep(150);
+                if (abortRequested) return;
+            }
+
+            if (!isSurveyJsDropdown || !triggerEl.classList?.contains('sd-dropdown--empty')) {
+                touchedElements.add(triggerEl);
+                recordSessionAnswer(fullPrompt, chosen.text);
+                updateHUD(`Selected: ${chosen.text.slice(0, 26)}`, 'active', 2500);
+            }
         } catch (err) {
             if (abortRequested) return;
             lastSolveHadError = true;
